@@ -137,7 +137,8 @@ class Trial:
 def follow(checkpoint: str, encoder: str | None, bare: bool) -> dict[str, np.ndarray]:
     grid = [(x, y, r) for x in (-BACK, -0.25, 0.0, 0.3, 0.5, 0.7, AHEAD)
             for y in (-SIDE, -0.2, 0.0, 0.2, SIDE) for r in (-TURN, -0.5, 0.0, 0.5, TURN)
-            if math.hypot(x / (AHEAD if x > 0 else BACK), y / SIDE) < 1.001]  # fmt: skip
+            if math.hypot(x / (AHEAD if x > 0 else BACK), y / SIDE) < 1.001
+            and abs(y) / SIDE + abs(r) / TURN < 1.001]  # fmt: skip
     cfg = bench_cfg(0.7, ("flat",) * 14, (1,), tuple(range(14)), 1, encoder, matched=True)
     cfg.scene.num_envs = 24 * len(grid)
     cfg.walk.imu_error = 0.015

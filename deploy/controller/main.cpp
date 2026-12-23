@@ -92,6 +92,10 @@ struct Remote {
     // one robot in seven falls within 20 s even on a flat floor.
     const float size = std::max(1.0f, std::hypot(lx, ly));
     lx /= size, ly /= size;
+    // Nor did the policy practise to turn while it goes sideways: with both sticks at the end one
+    // robot in fourteen falls within 20 s on a flat floor, at this limit one in 320.
+    const float both = std::max(1.0f, std::abs(lx) + std::abs(rx));
+    lx /= both, rx /= both;
   }
   bool held(Key a, Key b) const { return (keys >> a & 1) && (keys >> b & 1); }
 };

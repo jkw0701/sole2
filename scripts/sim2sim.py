@@ -158,7 +158,7 @@ def walk(
     ready: list[tuple[int, int, np.ndarray]] = []
     sent: list[tuple[int, np.ndarray]] = []
     taken, reached, torque = 0, 0.0, 0.0
-    low = float(data.qpos[2]) - STANDING
+    lowest = float(eyes.grid.heights.min())
     ankles = [model.body(f"{s}_ankle_roll_link").id for s in ("left", "right")]
     seconds = wait + (circle or drive or (stop + 13.0 if stop else 20.0))
     halted, recent = data.qpos[:2].copy(), []
@@ -227,7 +227,7 @@ def walk(
         up = data.xmat[eyes.pelvis].reshape(3, 3)[2, 2]
         under = float(data.xpos[ankles, 2].min())
         sunk = footing is not None and k % POLICY_EVERY == 0 and footing.sunk(data)
-        if up < 0.342 or data.qpos[2] - under < 0.3 or data.qpos[2] < low - 1.0 or sunk:
+        if up < 0.342 or data.qpos[2] - under < 0.3 or data.qpos[2] < lowest or sunk:
             out = {"ok": False, "metres": gone, "seconds": now, "torque": torque, "fell": True}
             return {**out, "doing": MOVES[recent[0]]} if recent else out
         if drive and np.abs(data.qpos[:2] - start[:2]).max() > 3.75:  # the tile ends

@@ -39,8 +39,8 @@ of this repository**: start with steps 1 to 4 below. Tests that need trained fil
 | 3. Walking, with imitated map errors | `python scripts/train.py NAME` | 4 h |
 | 4. Fine-tuning with the real encoder | `python scripts/train.py NAME --encoder E.pt --resume P.pt --envs 2048 --iterations 14200` | 1 h 40 min |
 |  | Mean of the last policies: `python scripts/average.py P.pt outputs/runs/NAME/model_*.pt` (list the ones you want) | 5 s |
-|  | Optional, walking sideways and backwards: `python scripts/train.py NAME --resume P.pt --hold P.pt --iterations 20500` | 2 h 40 min |
-|  | Fine-tuning of that policy: the same with `--encoder E.pt --envs 2048 --iterations 22500` | 2 h |
+|  | Walking sideways and backwards: `python scripts/train.py NAME --resume P.pt --hold P.pt --iterations 20500` | 2 h 40 min |
+|  | Fine-tuning of that policy: add `--encoder E.pt --envs 2048 --iterations 22500`, then average again | 2 h |
 | 5. Benchmark: 34 kinds of terrain, 3264 walks | `python scripts/benchmark.py P.pt --encoder E.pt` | 3 min |
 |  | Does it stand when told to? 1024 robots: `python scripts/stand.py P.pt --encoder E.pt` (`--walk 3`: stop after walking, `--bare`: without the controller's position hold) | 1 min |
 |  | All directions and speeds, changing sticks: `python scripts/directions.py P.pt --encoder E.pt` | 17 min |
@@ -62,7 +62,8 @@ of this repository**: start with steps 1 to 4 below. Tests that need trained fil
   `--wait 20`, `--push 100`.
 - **Step 8** starts the controller (C++) and the map program as on the robot and talks to them over the robot's own
   message protocol. It runs in an isolated virtual network, so no command can reach a connected robot. `--tour`
-  pushes the sticks one after the other and checks that the robot goes there.
+  pushes the sticks one after the other and checks that the robot goes there. `--way 180` crosses the terrain backwards
+  (90: to the left).
 - **Videos:** `python scripts/video.py P.pt out.mp4 --kinds stairs_up,stones --level 5 --encoder E.pt`, or `--film
   out.mp4` in step 7. With `--sensors` the film shows the encoder's map, the depth image and the LiDAR points next to
   the robot.
@@ -70,8 +71,8 @@ of this repository**: start with steps 1 to 4 below. Tests that need trained fil
 
 ## Results
 
-These are the results of the policy for walking ahead (14,200 iterations). Training for walking sideways and
-backwards has just finished and is being evaluated.
+The final policy was trained for 22,000 iterations: 14,200 for walking ahead and the rest mostly for walking sideways and
+backwards. **Everything here is measured in simulation.**
 
 ### Comparison with the paper (its Table 2)
 
@@ -80,22 +81,22 @@ covers 3.5 m within 20 s without falling. Success rates in %, mean of 3 repetiti
 
 | Condition | Set | **Ours** | SOLE (paper) | Heights only (paper) | AME-2 student (paper) |
 |---|---|---|---|---|---|
-| Identical robots | All 34 kinds | **94.9** | 95.0 | 88.8 | 84.1 |
-| Identical robots | HARD: levels 9 and 10 of the 12 foothold-critical kinds | **69.9** | 74.7 | 47.2 | 51.0 |
+| Identical robots | All 34 kinds | **95.0** | 95.0 | 88.8 | 84.1 |
+| Identical robots | HARD: levels 9 and 10 of the 12 foothold-critical kinds | **71.3** | 74.7 | 47.2 | 51.0 |
 | Robots that differ | All 34 kinds | **94.9** | 94.2 | 88.1 | - |
-| Robots that differ | HARD | **70.4** | 70.1 | 44.5 | - |
+| Robots that differ | HARD: levels 9 and 10 of the 12 foothold-critical kinds | **70.7** | 70.1 | 44.5 | - |
 
 | Terrain family (identical robots) | **Ours** | SOLE (paper) | Heights only (paper) |
 |---|---|---|---|
 | Flat and rough ground | **100.0** | 100.0 | 99.9 |
-| Stairs | **98.6** | 97.6 | 96.3 |
-| High steps up and down | **79.3** | 89.3 | 87.2 |
-| Gaps | **98.7** | 99.7 | 97.7 |
-| Obstacles | **98.8** | 97.8 | 94.7 |
-| Stepping stones and beams | **90.1** | 85.7 | 67.9 |
-| Pallets and mixed terrain | **98.6** | 97.9 | 85.1 |
+| Stairs | **98.8** | 97.6 | 96.3 |
+| High steps up and down | **79.4** | 89.3 | 87.2 |
+| Gaps | **99.0** | 99.7 | 97.7 |
+| Obstacles | **97.9** | 97.8 | 94.7 |
+| Stepping stones and beams | **90.4** | 85.7 | 67.9 |
+| Pallets and mixed terrain | **99.0** | 97.9 | 85.1 |
 
-- Up to level 5 the success rate is 99.5%. On the 13 kinds that were not used for training it is 90.5%.
+- Up to level 5 the success rate is 99.4%. On the 13 kinds that were not used for training it is 90.3%.
 - The deficit is in the highest steps (levels 9 and 10: 57 to 62 cm up, 78 to 85 cm down), where almost all walks
   fail. They had low priority because they would endanger a real robot.
 - The paper reports the mean of four trainings, this is one. The terrain was rebuilt from the paper's Table 11 and
@@ -109,13 +110,13 @@ Neither engine was used for training.
 
 | Test | Walks | Success in MuJoCo | Success in Isaac Sim (PhysX) |
 |---|---|---|---|
-| Ahead, 0.7 m/s, levels 1 to 5 | 102 | 101 | 102 |
-| Ahead, 0.7 m/s, levels 7 to 10 | 102 | 88 | 84 |
-| Diagonally ahead, 0.4 m/s, levels 1 to 5 | 102 | 98 | 99 |
-| Sideways, 0.4 m/s, levels 1 to 5 | 102 | 76 | 67 |
-| Diagonally back, 0.4 m/s, levels 1 to 5 | 102 | 55 | 53 |
-| Back, 0.4 m/s, levels 1 to 5 | 102 | 51 | 51 |
-| Walk for 3 s, then stand for 12 s | 36 | 35 | 35 |
+| Ahead, 0.7 m/s, levels 1 to 5 | 102 | 102 | 102 |
+| Ahead, 0.7 m/s, levels 7 to 10 | 102 | 94 | 90 |
+| Diagonally ahead, 0.4 m/s, levels 1 to 5 | 102 | 100 | 98 |
+| Sideways, 0.4 m/s, levels 1 to 5 | 102 | 91 | 94 |
+| Diagonally back, 0.4 m/s, levels 1 to 5 | 102 | 93 | 92 |
+| Back, 0.4 m/s, levels 1 to 5 | 102 | 93 | 92 |
+| Walk for 3 s, then stand for 12 s | 36 | 35 | 36 |
 
 ### Directions
 
@@ -124,39 +125,71 @@ direction, at 0.3 to 1.0 m/s ahead and at 0.3 to 0.5 m/s otherwise (14,688 walks
 
 | Direction | All levels | Levels 1 to 5 | Levels 7 to 10 |
 |---|---|---|---|
-| Ahead | **94.2** | 99.3 | 89.2 |
-| Diagonally ahead | **84.4** | 92.3 | 76.5 |
-| Sideways | **57.9** | 74.2 | 41.7 |
-| Diagonally back | **40.4** | 54.0 | 26.7 |
-| Back | **38.8** | 51.1 | 26.6 |
+| Ahead | **93.9** | 99.1 | 88.8 |
+| Diagonally ahead | **88.4** | 97.3 | 79.5 |
+| Sideways | **70.2** | 87.1 | 53.3 |
+| Diagonally back | **63.8** | 83.5 | 44.0 |
+| Back | **63.8** | 82.1 | 45.5 |
 
-On flat ground and rough ground every direction works. An operator who changes the sticks at random for 30 s on
-levels 1 to 5 makes the robot fall in 96 of 204 runs, or in 54 of 204 if the sticks only ask for walking ahead,
-turning and standing.
+| Terrain (levels 1 to 5) | Ahead | Diagonally ahead | Sideways | Diagonally back | Back |
+|---|---|---|---|---|---|
+| Flat, rough, waves, rubble, ridges | 100 | 100 | 100 | 100 | 100 |
+| Slopes | 100 | 100 | 98 | 98 | 100 |
+| Stairs down | 100 | 100 | 100 | 98 | 100 |
+| Stairs up | 100 | 100 | 100 | 83 | 96 |
+| Irregular stairs | 100 | 100 | 100 | 91 | 94 |
+| Hurdles | 100 | 96 | 92 | 85 | 88 |
+| One high step up | 100 | 100 | 98 | 85 | 42 |
+| One high step down | 100 | 100 | 85 | 83 | 88 |
+| Gaps | 100 | 99 | 85 | 86 | 75 |
+| Pallets | 100 | 100 | 88 | 80 | 71 |
+| Regular stones, slats | 97 | 94 | 69 | 73 | 75 |
+| Irregular stones, rocks | 98 | 96 | 66 | 51 | 56 |
+| Beams | 94 | 73 | 41 | 36 | 44 |
+
+- **Random sticks:** when the sticks change every 2 to 5 s for half a minute on levels 1 to 5, 138 of 204 robots are still
+  up at the end, and 137 of 204 if they are only told to walk ahead, turn and stand.
+- **Flat floor:** told to walk ahead at 0.3, 0.5, 0.7 and 1.0 m/s, the robot walks at 0.37, 0.54, 0.73, 1.01; backwards at 0.25 and 0.5: 0.34, 0.60;
+  sideways at 0.2 and 0.4: 0.25, 0.46. Of 1,608 robots with 67 different commands none fell within 10 s.
 
 ### Standing (1024 robots, 12 s)
 
 | Test | Moved more than 50 cm | Without the controller's position hold | Fell |
 |---|---|---|---|
-| Standing from the start | 0.4% | 2.1% | 0.1% |
-| Standing after 3 s of walking | 3.6% | 22.3% | 2.5% |
+| Standing from the start | 0.2% | 2.7% | 0.0% |
+| Standing after 3 s of walking | 2.8% | 19.1% | 1.8% |
+
+### Other tests (the robot's own code in MuJoCo)
+
+| Test | Success |
+|---|---|
+| Robot exactly like the model, levels 1 to 10 | 394/408 (96.6%) |
+| Robots that differ (`--flaws 1`), levels 1 to 10 | 391/408 (95.8%) |
+| Errors twice as large (`--flaws 2`), levels 1 to 5 | 194/204 (95.1%) |
+| 0.3 m/s / 1.0 m/s, levels 1 to 5 | 197/204 (96.6%) / 201/204 (98.5%) |
+| Walking in a circle for 30 s | 47/48 (97.9%) |
+| Standing for 20 s, then walking, pushed with 100 N every 3 s | 42/42 (100%) |
+| Walk for 3 s, then stand for 12 s; errors once / twice as large | 70/72 (97.2%) / 65/72 (90.3%) |
 
 ### Known weaknesses
 
 - **Stopping on sparse footholds.** Told to stop in the middle of stepping stones, gaps, beams or pallets (levels 1
-  to 5), the robot fell in 28 of 75 walks. It hardly ever falls there if it keeps walking. The controller also stops
+  to 5), the robot fell in 26 of 75 walks. It hardly ever falls there if it keeps walking. The controller also stops
   when no new map arrives, with the same risk.
-- **Backwards and sideways over obstacles** (see above): turn the robot around and walk ahead.
+- **Sideways and backwards on sparse footholds.** On stones, slats and beams only 36 to 75% of the walks succeed (levels 1 to 5),
+  and backwards up a high step 42%. Turn the robot around and walk ahead there.
+- **Sideways while turning** was never practised. The controller therefore slows both down when they are asked for together.
 - **High steps:** about 50 cm down and 35 cm up are the limit. The robot does not refuse higher ones, it walks on and
   falls.
 - **Attitude sensors that are far off:** if the errors of the attitude sensor and the joint zeros are twice as large as
-  in training, 7% of the robots that should stand move more than 50 cm.
+  in training, 5% of the robots that should stand move more than 50 cm, and 11% after walking.
 
 ### Before training again
 
 The final policy was trained in several stages, with changes to the settings in between. **The present settings have
 never been trained from scratch in one go.** Do not pick a policy by the terrain benchmark alone: no robot in it has
-to stand still, so a policy that cannot stand looks fine. Always run `stand.py` as well.
+to stand still, so a policy that cannot stand looks fine. Always run `stand.py` as well. Standing changes from one saved
+policy to the next, so average only policies that stand well.
 
 ## Differences from the paper
 
@@ -168,7 +201,9 @@ Where the paper gives no value, one was chosen here.
 | Terrain | Table 11: easiest and hardest value for 34 kinds | The same values; the start platform, the depth of pits and the footprint of some objects were chosen here | Not in the table. Numbers can be compared, but the terrain is not identical |
 | Encoder's estimate of its own motion | Learned | Computed from the legs and the IMU | The learned estimate did not train here, and the paper's Table 8 shows little difference |
 | Where the policy reads the map | 4 footholds and 4 free points | 4 footholds and a coarse view of the whole map | Free points cannot be trained with PPO |
-| Direction of travel | Ahead only | Optionally, half of the practice goes sideways and backwards once walking ahead is learned | An operator can push the stick anywhere |
+| Direction of travel | Ahead only | Once walking ahead is learned, half of the practice goes sideways and backwards, while walking ahead and standing are held as they are (`HOLD` in `ppo.py`) | An operator can push the stick anywhere |
+| End of a walk after a bad step, sideways and backwards | Ahead: the limit rises to 0.5 within 10,000 iterations | Only where there are pits, from 0.2 to 0.5, and only new ground pays | With 0.5 from the start the robots stayed on the easy levels; on stairs they walked to and fro in front of the first step |
+| Map behind the robot | Not mentioned | The encoder remembers 2.28 m behind the robot and is also trained on sideways and backward walks | The LiDAR sees nothing within 1 m behind the robot. With a memory of 1 m the height of the next step back was off by 22 cm on average |
 | Turning command | Turning rate | Heading | Keeps the robot from drifting off course |
 | Rewards | Velocity +2, turning rate +1, alive +0.25, penalties of unstated size | Mostly the distance covered; penalties for posture and heading | With the first version, standing in front of an obstacle paid as much as walking |
 | Curriculum | Success-guided, 10 levels | A level opens at 10% success on the one before; more time where walks fail; up to level 12, about 20% beyond Table 11 | Details are not in the paper. The hardest test should not be the end of the training range |

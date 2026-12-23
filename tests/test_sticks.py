@@ -60,5 +60,6 @@ def test_ranges_are_those_of_the_robots_controller():
     speed = float(re.search(r"float speed = ([\d.]+)f", main)[1])
     for _, (lx, ly, rx), motion in TOUR:
         size = max(1, math.hypot(lx, ly))
-        ahead, right = ly / size * (speed if ly > 0 else BACK), lx / size * SIDE
-        assert motion == pytest.approx((ahead, -right, -rx * TURN), abs=0.01)
+        both = max(1, abs(lx / size) + abs(rx))
+        ahead, right = ly / size * (speed if ly > 0 else BACK), lx / size / both * SIDE
+        assert motion == pytest.approx((ahead, -right, -rx / both * TURN), abs=0.01)

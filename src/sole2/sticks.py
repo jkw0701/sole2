@@ -11,7 +11,8 @@ import torch
 
 AHEAD, BACK, SIDE, TURN = 1.0, 0.5, 0.4, 1.0
 """Full sticks (m/s and rad/s), as in deploy/controller/main.cpp and in training. The left stick
-moves in a circle: ahead or back and sideways at once, both are slower."""
+moves in a circle: ahead or back and sideways at once, both are slower. So are sideways and turning:
+their shares of the full sticks add up to one at most."""
 
 
 def fastest(way: torch.Tensor) -> torch.Tensor:
@@ -45,6 +46,7 @@ TOUR = (
     ("back right", (1, -1, 0), (-0.35, -0.28, 0)),
     ("ahead, turn right", (0, 0.7, 0.5), (0.49, 0, -0.5)),
     ("turn left", (0, 0, -1), (0, 0, 1.0)),
+    ("left, turn left", (-1, 0, -1), (0, 0.2, 0.5)),
 )
 """Sticks (left one to the right and up, right one to the right) and the motion they stand for
 (ahead and left in m/s, turning left in rad/s), at the default speed. In this order the robot stays

@@ -67,7 +67,8 @@ def build(heights: np.ndarray, centre, friction: float = 1.0) -> mujoco.MjModel:
 
 
 class Footing:
-    """Notices when a foot stands in a pit: half a metre below where the other one stood last.
+    """Notices when a foot stands in a pit: half a metre below where the other one stood when it
+    landed.
 
     A robot that drops into a pit may stay upright and even walk on down there. It has fallen all
     the same, by the rule of training (``Walk._judge_walk``). Here the rule goes by where the
@@ -75,18 +76,26 @@ class Footing:
     """
 
     def __init__(self, model: mujoco.MjModel, grid: HeightGrid):
-        self.grid, self.centre = grid, np.mean(CORNERS, 0)
+        low, high = np.min(CORNERS, 0), np.max(CORNERS, 0)
+        self.points = low + (high - low) * [(x, y, 0) for x in (0, 0.5, 1) for y in (0, 0.5, 1)]
+        self.grid = grid
         self.feet = [model.body(f"{s}_ankle_roll_link").id for s in ("left", "right")]
         self.level: np.ndarray | None = None
 
     def sunk(self, data: mujoco.MjData) -> bool:
         """To be asked at every policy step."""
-        sole = data.xpos[self.feet] + data.xmat[self.feet].reshape(2, 3, 3) @ self.centre
-        ground = self.grid.sample(torch.tensor(sole[:, :2], dtype=torch.float32)).numpy()
-        level = sole[:, 2] if self.level is None else self.level
-        on = sole[:, 2] - ground < 0.03
-        self.level = np.where(on, sole[:, 2], level)
-        return bool((on & (sole[:, 2] < level[::-1] - 0.5)).any())
+        turn = data.xmat[self.feet].reshape(2, 3, 3).transpose(0, 2, 1)
+        points = data.xpos[self.feet][:, None] + self.points @ turn
+        ground = self.grid.sample(torch.tensor(points[..., :2], dtype=torch.float32)).numpy()
+        sole = points[:, 4, 2]
+        if self.level is None:
+            self.level, self.other, self.air = sole, sole[::-1], np.zeros(2)
+        # A foot on the edge of a step stands, too, wherever its middle is.
+        on = np.abs(points[..., 2] - ground).min(1) < 0.03
+        self.other = np.where(on & (self.air >= 2), self.level[::-1], self.other)
+        self.level = np.where(on, sole, self.level)
+        self.air = np.where(on, 0, self.air + 1)
+        return bool((on & (sole < self.other - 0.5)).any())
 
 
 @wp.kernel(enable_backward=False)
