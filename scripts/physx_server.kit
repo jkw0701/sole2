@@ -1,0 +1,43 @@
+[package]
+title = "PhysX only"
+description = "Physics of Isaac Sim without a renderer or window, for sim2sim tests"
+version = "1.0.0"
+
+[dependencies]
+"omni.usd" = {}
+"omni.physx" = {}
+"omni.physx.tensors" = {}
+"omni.physics.tensors" = {}
+"omni.kit.loop" = {}
+"omni.kit.usd.layers" = {}
+
+[settings]
+app.name = "sole2-sim2sim"
+app.version = "1.0.0"
+app.content.emptyStageOnStart = true
+app.enableStdoutOutput = false
+app.audio.enabled = false
+app.window.hideUi = true
+renderer.enabled = ""
+renderer.active = ""
+app.vulkan = false
+
+[settings.app.python]
+interceptSysStdOutput = false
+logSysStdOutput = false
+
+[settings.app.extensions]
+registryEnabled = false
+
+[settings.app.exts]
+folders = ["${kit}/exts", "${kit}/extscore", "${kit}/extsPhysics", "${kit}/../exts", "${kit}/../extsPhysics", "${kit}/../extscache"]
+
+[settings.physics]
+updateToUsd = false
+updateVelocitiesToUsd = false
+suppressReadback = false
+
+[settings.persistent.physics]
+overrideGPUSettings = 0
+numThreads = 0
+useLocalMeshCache = false
