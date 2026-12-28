@@ -106,8 +106,11 @@ class Score(nn.Module):
         apart = ((body.sole[..., 0, :2] - body.sole[..., 1, :2]).square().sum(-1) + 1e-6).sqrt()
         height = body.pos[..., 2] - task.stance_z.amax(-1)
         beyond = (self.low - body.q).clamp(min=0) + (body.q - self.high).clamp(min=0)
+        # In proportion to the speed: with one width for all, standing in front of an obstacle
+        # earned most of the reward for slow walks, and fast ones gave no slope to start again.
+        width = (0.6 * command[..., :2].norm(dim=-1)).clamp(min=0.25).square()
         return {
-            "velocity": torch.exp(-(v[..., :2] - command[..., :2]).square().sum(-1) / 0.25),
+            "velocity": torch.exp(-(v[..., :2] - command[..., :2]).square().sum(-1) / width),
             "turning": torch.exp(-(body.spin[..., 2] - command[..., 2]).square() / 0.25),
             "alive": torch.ones_like(height),
             "leaning": 1 - torch.exp(-lean / 2 / 0.2),

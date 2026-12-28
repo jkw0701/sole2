@@ -343,7 +343,11 @@ class Trainer:
                 after, uneven, _ = task.after(body, env.step_dt)
                 logit = self.world.rating(body, after.ref)
                 terms = self.world.score(body, after, logit, command, action, before, torque)
+                # Robots told to walk that do not: a policy may prefer to stop at an obstacle.
+                walks = ~task.stand & (task.speed.norm(dim=-1) > 0.2)
+                still = (walks & (w.mean_vel.norm(dim=-1) < 0.1)).float()
                 terms |= {
+                    "stalled": still / walks.float().mean().clamp(min=1e-3),
                     "uneven": uneven / env.step_dt,
                     "contact": (body.on == w.on).float().mean(-1),
                 }

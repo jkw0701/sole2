@@ -146,3 +146,15 @@ def test_an_iteration_teaches_policy_and_lookups_and_can_be_resumed(trainer, tmp
     trainer.iterate()
     trainer.load(tmp_path / "m.pt")
     assert torch.equal(kept, query.net[0].weight)
+
+
+def test_standing_still_pays_little_at_every_commanded_speed(trainer):
+    state = trainer.state()
+    state[:, 36:42] = 0  # velocity and spin of the pelvis
+    body, task = trainer.dynamics.observer(state), trainer.task()
+    logit, still = torch.zeros(N, 2, device="cuda"), torch.zeros(N, 29, device="cuda")
+    for speed in (0.45, 0.7, 1.0):
+        command = torch.zeros(N, 3, device="cuda")
+        command[:, 0] = speed
+        terms = trainer.world.score(body, task, logit, command, still, still, still)
+        assert (terms["velocity"] < 0.07).all()
