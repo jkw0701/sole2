@@ -22,7 +22,6 @@ import argparse
 import math
 import os
 import time
-from dataclasses import asdict
 from pathlib import Path
 
 os.environ.setdefault("MUJOCO_GL", "egl")
@@ -30,14 +29,15 @@ os.environ.setdefault("MUJOCO_GL", "egl")
 import numpy as np
 import torch
 from benchmark import LEVELS, bench_cfg
-from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
+from mjlab.rl import RslRlVecEnvWrapper
 from mjlab.utils.lab_api.math import quat_from_euler_xyz, wrap_to_pi
 from stand import hold
 
 from sole2 import terrain
 from sole2.deploy import COURSE
+from sole2.load import load_policy, reads_freely
 from sole2.sticks import AHEAD, BACK, MOVES, SIDE, STEERING, TURN, Operator
-from sole2.task import WalkEnv, make_runner_cfg
+from sole2.task import WalkEnv
 from sole2.walk import GOAL, STANDING
 
 CROSSINGS = (
@@ -58,10 +58,9 @@ class Trial:
 
     def __init__(self, checkpoint: str, cfg, seconds: float, bare: bool = False):
         cfg.episode_length_s = seconds + 1.0
+        cfg.walk.free_lookups = reads_freely(checkpoint)
         self.env = RslRlVecEnvWrapper(WalkEnv(cfg, "cuda:0"))
-        runner = MjlabOnPolicyRunner(self.env, asdict(make_runner_cfg(1, "ways")), None, "cuda:0")
-        runner.load(checkpoint)
-        self.policy = runner.get_inference_policy("cuda:0")
+        self.policy = load_policy(checkpoint, self.env)
         self.walk, self.n = self.env.unwrapped.walk, self.env.num_envs
         self.steps, self.bare = round(seconds / self.env.unwrapped.step_dt), bare
         self._reset, self._judge = self.walk.reset, self.walk._judge_walk
