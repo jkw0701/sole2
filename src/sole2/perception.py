@@ -15,6 +15,10 @@ CHUNK = 256
 """Sweeps encoded at once; batches are filled up to it because sizes that change are slow."""
 OFF_X, OFF_Y = round((X0 - VOXEL_X0) / RES), round((Y0 - VOXEL_Y0) / RES)
 """Where the part of the map that the policy reads starts in the encoder's grid."""
+WIDE_Y0, WIDE_NX, WIDE_NY = -1.0, 80, 50
+"""A larger part, x from -1.0 to 2.2 m and y from -1 to 1 m: a robot that walks on in imagination
+reads farther ahead in the map it had at the start."""
+WIDE_OFF = round((WIDE_Y0 - VOXEL_Y0) / RES)
 
 
 class EncodedMap:
@@ -47,6 +51,7 @@ class EncodedMap:
         self.cap_a, self.cap_b = zeros(len(r), 3), zeros(len(r), 3)
         self.scale = zeros() + 1.0
         self.new = torch.ones(n, dtype=torch.bool, device=dev)
+        self.wide: torch.Tensor | None = None  # (n, 3, 80, 50) if somebody wants the larger part
 
     def reset(self, ids: torch.Tensor) -> None:
         """Robots ``ids`` start over with other sensors and an empty memory."""
@@ -87,7 +92,8 @@ class EncodedMap:
     def scan(self, ids: torch.Tensor, pose: torch.Tensor, z_ref: torch.Tensor):
         """Height, sigma and probability of holding for the last captured sweeps of ``ids``."""
         n = len(ids)
-        out = torch.empty(n, 3, NX, NY, device=ids.device)
+        nx, ny, off = (NX, NY, OFF_Y) if self.wide is None else (WIDE_NX, WIDE_NY, WIDE_OFF)
+        out = torch.empty(n, 3, nx, ny, device=ids.device)
         for first in range(0, n, CHUNK):
             part = ids[first : first + CHUNK]
             m = len(part)
@@ -102,11 +108,14 @@ class EncodedMap:
                 counts = counts.to(memory_format=torch.channels_last)
                 features, state = self.encoder(counts, motion, state)
                 height, log_var = self.encoder.heights(features)
-                box = (slice(None), slice(None), slice(OFF_X, OFF_X + NX), slice(OFF_Y, OFF_Y + NY))
+                box = (slice(None), slice(None), slice(OFF_X, OFF_X + nx), slice(off, off + ny))
                 hold = self.encoder.affordance_map(features[box], self.nominal)
             self.state[part] = state[:m].half()
             height, log_var = height[box[:1] + box[2:]].float(), log_var[box[:1] + box[2:]].float()
             sigma = torch.exp(0.5 * log_var)
             out[first : first + m] = torch.stack([height, sigma, hold.float()], 1)[:m]
-        height, sigma, hold = out.unbind(1)
-        return height, sigma * self.scale[ids, None, None], hold
+        out[:, 1] *= self.scale[ids, None, None]
+        if self.wide is not None:
+            self.wide[ids] = out.to(self.wide.dtype)
+            out = out[:, :, :NX, OFF_Y - off : OFF_Y - off + NY]
+        return out.unbind(1)

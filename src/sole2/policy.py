@@ -25,6 +25,8 @@ READING = 3 + 1 + COARSE + LOOKUPS * GLIMPSE + 2 * PATCH
 
 
 class QueryHead(nn.Module):
+    size = QUERY
+
     def __init__(self) -> None:
         super().__init__()
         self.net = nn.Sequential(
@@ -94,25 +96,26 @@ class Reader(nn.Module):
         )  # fmt: skip
         spots = sample(values, self.feet(lookups)).view(n, 4, 2, self.spots.shape[0])
         hold = spots[:, HOLD] if hold is None else hold.view(n, 2, -1)
+        patch = self.patches(spots[:, HEIGHT], spots[:, SIGMA], hold)
+        return torch.cat([command, 5 * age, coarse, glimpse.flatten(1), patch.flatten(1)], -1)
+
+    def patches(self, height, sigma, hold) -> torch.Tensor:
+        """What is read around the next touchdown of each foot (n, 2, 84) from its 49 spots."""
         best = (hold - self.spot_cost).topk(3, -1).indices
-        patch = torch.cat(
+        return torch.cat(
             [
-                spots[:, HEIGHT][..., self.inner].clamp(-1, 1),
-                spots[:, SIGMA][..., self.inner],
-                hold[..., self.inner],
-                self.spots[best].flatten(2),
-                hold.gather(-1, best),
+                height[..., self.inner].clamp(-1, 1), sigma[..., self.inner],
+                hold[..., self.inner], self.spots[best].flatten(2), hold.gather(-1, best),
             ], -1,
         )  # fmt: skip
-        return torch.cat([command, 5 * age, coarse, glimpse.flatten(1), patch.flatten(1)], -1)
 
 
 class Landings:
     """Query inputs of some robots together with the touchdowns that followed them."""
 
-    def __init__(self, robots: int, slots: int, device: str | torch.device):
+    def __init__(self, robots: int, slots: int, device: str | torch.device, size: int = QUERY):
         self.robots, self.slots = robots, slots
-        self.x = torch.zeros(slots, robots, QUERY, device=device)
+        self.x = torch.zeros(slots, robots, size, device=device)
         self.pose = torch.zeros(slots, robots, 3, device=device)
         self.landed = torch.zeros(slots, robots, LOOKUPS, 2, device=device)
         self.count = torch.zeros(slots, robots, 2, dtype=torch.long, device=device)

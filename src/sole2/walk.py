@@ -16,6 +16,7 @@ from mjlab.utils.lab_api.math import matrix_from_quat, quat_from_euler_xyz, wrap
 from sole2 import terrain
 from sole2.contact import RIM_POINTS, SOLE_RADIUS
 from sole2.drops import FOOT_CENTRE
+from sole2.gaze import FreeReader
 from sole2.heightgrid import HeightGrid
 from sole2.labels import LabelModel, TerrainLabel
 from sole2.maps import ImitatedMap, MapReader, to_frame, to_world
@@ -137,6 +138,8 @@ class WalkCfg:
     )  # fmt: skip
     """How far one training iteration may move the policy (KL divergence). Steps that shrink
     during the fine-tuning settle a policy that gains on one kind what it loses on another."""
+    free_lookups: bool = False
+    """Read the map as the paper does (``sole2.gaze``), for policies trained through a model."""
     landing_robots: int = 1024
     fixed: bool = False
     """Evaluation: robot i stays on tile i, commanded straight ahead; no touchdown limit."""
@@ -207,10 +210,13 @@ class Walk:
         self.pending, self.pending_z = zeros(3), zeros()
         self.due, self.scan_step, self.map_step = (zeros().long() for _ in range(3))
         self.history, self.imu_error = zeros(HISTORY, FRAME), zeros(5)
-        self.reader = Reader().to(dev)
+        self.reader = (FreeReader() if cfg.free_lookups else Reader()).to(dev)
         self.query = self.reader.query
         self.query_opt = torch.optim.Adam(self.query.parameters(), lr=5e-4)
-        self.landings = Landings(min(cfg.landing_robots, n), 25, dev) if not cfg.fixed else None
+        self.landings = None
+        if not cfg.fixed:
+            size = self.reader.query.size
+            self.landings = Landings(min(cfg.landing_robots, n), 25, dev, size)
         self.proprio, self.reading = zeros(HISTORY * FRAME), None
         self.lookups = zeros(LOOKUPS, 2)
         self.mirror = None
