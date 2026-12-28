@@ -11,6 +11,10 @@ from sole2.task import WalkEnv
 N = 64
 
 
+def _tensors(*values):
+    return [torch.tensor(v, device="cuda") for v in values]
+
+
 @pytest.fixture(scope="module")
 def trainer():
     torch.manual_seed(0)
@@ -96,7 +100,7 @@ def test_the_return_has_a_slope_in_every_layer_of_the_policy(trainer):
     moment, push = trainer.moments(16), trainer.pushes(16)
     total = 0.0
     for t in range(4):
-        moment, reward, over, known = trainer.dream_step(moment, push[t], torch.tensor(1.0).cuda())
+        moment, reward, over, known = trainer.dream_step(moment, push[t], *_tensors(1.0, 1e-6))
         total = total + reward * (1 - over)
     assert known.shape == (16, KNOWN)
     slopes = torch.autograd.grad(total.mean(), list(trainer.actor.net.parameters()))

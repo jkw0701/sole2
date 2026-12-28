@@ -11,7 +11,8 @@ The scheme is SuperMimic's (github.com/HybridRobotics/supermimic, Apache-2.0): r
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+import math
+from dataclasses import asdict, dataclass, fields
 
 import torch
 from mjlab.managers.event_manager import EventTermCfg
@@ -30,24 +31,31 @@ from sole2.dynamics import (
     model_error,
     model_loss,
 )  # fmt: skip
+from sole2.gaze import READING, View
 from sole2.imagine import BEST, UNEVEN, WEIGHTS, Imagination, Moment, Score, Task
 from sole2.kinematics import Kinematics
+from sole2.perception import WIDE_NX, WIDE_NY
 from sole2.policy import HISTORY, PROPRIO
 from sole2.task import POSE_TOLERANCE, PUSH, WalkEnv, WalkEnvCfg, make_env_cfg
-from sole2.walk import WalkCfg
+from sole2.walk import SCAN_EVERY, WalkCfg
 
-KNOWN = 4 + 9 + 2 * JOINTS + 12 + 4 + 15 + 4 + 2 * JOINTS + 3 + 5
+KNOWN = 4 + 9 + 2 * JOINTS + 12 + 4 + 15 + 4 + 2 * JOINTS + 3 + 5 + 17 * 11 + 2 * 25 + 1 + 2
+MAPS = 16
+"""Maps kept of every robot: imagined walks start at most about 1.4 s back."""
 
 
 @dataclass(kw_only=True)
 class TrainCfg:
+    encoder: str | None = None
+    """Encoder checkpoint for walking on terrain; without one, on level ground without a map."""
+    iterations: int = 6000
     robots: int = 4096
     remembered: int = 400
     """Control steps per robot in the replay buffer (8 s)."""
     steps: tuple[int, ...] = (2, 3)
     """Control steps between two updates, in turn: 2.5 per robot, as in the paper."""
     explore: float = 0.2
-    """Largest noise in the actions of the simulator's robots; half of them have none."""
+    """Largest noise in the actions of the simulator's robots; three in four have none."""
     fit_batches: int = 10
     fit_size: int = 2048
     fit_steps: int = 8
@@ -60,12 +68,14 @@ class TrainCfg:
     gamma: float = 0.99
     lam: float = 0.95
     lr: float = 2e-4
+    last_lr: float = 0.1
+    """Share of the learning rate that is left at the end of a cosine."""
     warmup: int = 100
     """Iterations in which only the model learns."""
     even_from: tuple[int, int] = (1000, 3000)
     """Iterations over which the reward for even steps comes in: it hinders the first ones."""
     actor: tuple[int, ...] = (1024, 512, 256)
-    critic: tuple[int, ...] = (512, 256)
+    critic: tuple[int, ...] = (1024, 512, 256)
     model: tuple[int, ...] = (2048, 2048, 2048)
 
 
@@ -84,6 +94,38 @@ def flat_env_cfg(robots: int) -> WalkEnvCfg:
     cfg.events["schedule"] = EventTermCfg(func=grow_pushes, mode="step")
     del cfg.observations["reading"], cfg.observations["critic"]
     return cfg
+
+
+def terrain_env_cfg(robots: int, encoder: str) -> WalkEnvCfg:
+    """The paper's training: 21 kinds, 10 levels, the frozen encoder's maps from the start."""
+    walk = WalkCfg(
+        levels=tuple(range(1, 11)), encoder=encoder, free_lookups=True, slowest_map=3,
+        aside=((0, 0.0), (1, 0.0)), pushes=((100, 0.0), (400, 1.0)),
+        # 24 control steps are 9.6 iterations: 0.2 up to iteration 2000, 0.5 from 10000 on.
+        threshold=((208, 0.2), (1042, 0.5)),
+    )  # fmt: skip
+    cfg = make_env_cfg(robots, walk)
+    cfg.rewards = {}
+    cfg.events["schedule"] = EventTermCfg(func=grow_pushes, mode="step")
+    del cfg.observations["critic"]
+    return cfg
+
+
+class Stepper(nn.Module):
+    """Policy with a map: what it read there is pressed into 32 values (paper, Sec. K)."""
+
+    def __init__(self, hidden: tuple[int, ...]):
+        super().__init__()
+        self.norm = Normalizer(PROPRIO + READING)
+        self.compress = mlp(READING, (512, 256), 32)
+        self.net = mlp(PROPRIO + 32, hidden, JOINTS)
+        with torch.no_grad():
+            self.net[-1].weight.mul_(0.01)
+            self.net[-1].bias.zero_()
+
+    def forward(self, seen: torch.Tensor) -> torch.Tensor:
+        proprio, reading = self.norm(seen).split((PROPRIO, READING), -1)
+        return self.net(torch.cat([proprio, self.compress(reading)], -1))
 
 
 class Walker(nn.Module):
@@ -131,11 +173,12 @@ class Memory:
         """Place in the rings of the step that is ``age`` steps older than the newest."""
         return (self.count - 1 - age) % self.steps
 
-    def windows(self, size: int, length: int) -> tuple[torch.Tensor, torch.Tensor]:
+    def windows(self, size: int, length: int, recent: int | None = None):
         """Slots (length, size) of random unbroken stretches of a walk, and their robots."""
         over = self.data["over"]
         robots = torch.randint(over.shape[1], (4 * size,), device=over.device)
-        last = torch.randint(len(self) - length + 1, (4 * size,), device=over.device)
+        span = min(len(self), recent or self.steps)
+        last = torch.randint(span - length + 1, (4 * size,), device=over.device)
         ages = last + torch.arange(length - 1, -1, -1, device=over.device)[:, None]
         slots = self.slot(ages)
         whole = (~over[slots[:-1], robots].any(0)).nonzero()[:size, 0]
@@ -157,11 +200,12 @@ class Memory:
         return self.data["frame"][self.slot(ages), robots].transpose(0, 1)
 
 
-def optimizers(module: nn.Module, lr: float, betas=(0.9, 0.999)) -> list[torch.optim.Optimizer]:
-    """Muon for the matrices between the first and the last layer, Adam for the rest."""
-    inner = [m.weight for m in module.net if isinstance(m, nn.Linear)][1:-1]
+def optimizers(modules, lr: float, betas=(0.9, 0.999)) -> list[torch.optim.Optimizer]:
+    """Muon for the matrices between the first and the last layer of each net, Adam for the rest."""
+    nets = [m for module in modules for m in module.modules() if isinstance(m, nn.Sequential)]
+    inner = [w for net in nets for w in [m.weight for m in net if isinstance(m, nn.Linear)][1:-1]]
     ids = {id(p) for p in inner}
-    rest = [p for p in module.parameters() if id(p) not in ids]
+    rest = [p for module in modules for p in module.parameters() if id(p) not in ids]
     return [torch.optim.Adam(rest, lr=lr, betas=betas, fused=True),
             torch.optim.Muon(inner, lr=lr, adjust_lr_fn="match_rms_adamw")]  # fmt: skip
 
@@ -204,18 +248,30 @@ class Trainer:
         _, _, tolerance = resolve_matching_names_values(POSE_TOLERANCE, names)
         limits = robot.data.soft_joint_pos_limits[0]
         score = Score(env.walk.q0[0], torch.tensor(tolerance), limits)
-        self.world = Imagination(dynamics, score).to(dev)
+        self.world = Imagination(dynamics, score, env.walk.label, env.walk.cfg.slowest_map).to(dev)
         self.dynamics = self.world.dynamics
-        self.actor, self.critic = Walker(cfg.actor).to(dev), Critic(cfg.critic).to(dev)
+        self.sees = cfg.encoder is not None
+        self.reader = env.walk.reader
+        self.actor = (Stepper if self.sees else Walker)(cfg.actor).to(dev)
+        self.critic = Critic(cfg.critic).to(dev)
+        self.acting = [self.actor, self.reader.query] if self.sees else [self.actor]
         self.opts = {
-            "model": optimizers(self.dynamics, cfg.lr),
-            "actor": optimizers(self.actor, cfg.lr, (0.9, 0.95)),
-            "critic": optimizers(self.critic, cfg.lr),
+            "model": optimizers([self.dynamics.net], cfg.lr),
+            "actor": optimizers(self.acting, cfg.lr, (0.9, 0.95)),
+            "critic": optimizers([self.critic.net], cfg.lr),
         }
+        if self.sees:
+            self.opts["landing"] = [torch.optim.Adam(self.reader.query.parameters(), cfg.lr)]
         self.memory, self.iteration = Memory(cfg.remembered), 0
         n = env.num_envs
         self.sent = torch.zeros(n, 2, JOINTS, device=dev)
-        self.noise = cfg.explore * (torch.rand(n, 1, device=dev) * 2 - 1).clamp(min=0)
+        self.noise = cfg.explore * (torch.rand(n, 1, device=dev) * 4 - 3).clamp(min=0)
+        if self.sees:
+            size = (n, 3, WIDE_NX, WIDE_NY)
+            env.walk.scanner.wide = torch.zeros(size, dtype=torch.float16, device=dev)
+            self.maps = torch.zeros(MAPS, *size, dtype=torch.float16, device=dev)
+            self.map_count = torch.zeros(n, dtype=torch.long, device=dev)
+            self.map_level = torch.zeros(n, device=dev)
         self.push_body = robot.body_names.index("torso_link")
         self._dream = torch.compile(self.dream_step) if compile else self.dream_step
         self._foresee = torch.compile(self.foresee) if compile else self.foresee
@@ -233,8 +289,24 @@ class Trainer:
         w = self.walk
         stand = (w.command == 0).all(-1)
         turn = torch.where(w.roam, w.drift[:, 2], 0.0)
+        column = w.tile_column[w.tile]
         return Task(w.command[:, :2].clone(), w.heading.clone(), turn, stand,
-                    w.air.float(), w.lead.clone())  # fmt: skip
+                    w.air.float(), w.lead.clone(), w.stance_z.clone(), w.ref.clone(),
+                    w.symmetric[column], w.high_steps[column])  # fmt: skip
+
+    def keep_maps(self) -> dict[str, torch.Tensor]:
+        """Store the maps that became ready; returns what a ``View`` of them needs to know."""
+        w, now = self.walk, self.env.common_step_counter
+        ids = (w.due == 0).nonzero()[:, 0]
+        self.map_count[ids] += 1
+        self.maps[self.map_count[ids] % MAPS, ids] = w.scanner.wide[ids]
+        self.map_level = torch.where(w.map_step == w.scan_step, w.pending_z, self.map_level)
+        return {
+            "map": self.map_count.clone(), "level": self.map_level.clone(),
+            "frame": w.maps.pose.clone(), "age": now - w.map_step, "coming": w.pending.clone(),
+            "coming_zero": w.pending_z.clone(), "coming_age": now - w.scan_step,
+            "due": w.due.clone(), "next": SCAN_EVERY - (now + w.phase) % SCAN_EVERY,
+        }  # fmt: skip
 
     def collect(self, steps: int) -> dict[str, torch.Tensor]:
         """Walk on in the simulator; returns its rewards, term by term."""
@@ -244,7 +316,8 @@ class Trainer:
         with torch.no_grad():  # not inference mode: the memory is used in training
             for _ in range(steps):
                 w.observe()
-                seen = torch.cat([w.proprio, w.command], -1)
+                seen = torch.cat([w.proprio, w.reading if self.sees else w.command], -1)
+                view = {f"view_{k}": v for k, v in self.keep_maps().items()} if self.sees else {}
                 action = self.actor(seen) + self.noise * torch.randn(len(seen), JOINTS,
                                                                      device=self.device)  # fmt: skip
                 state, task = self.state(), self.task()
@@ -258,8 +331,7 @@ class Trainer:
                 self.memory.add(
                     state=state, action=action, sent=self.sent, frame=frame,
                     push=push, lag=lag, imu=imu, over=over,
-                    speed=task.speed, heading=task.heading, turn=task.turn_rate, stand=task.stand,
-                    air=task.air, lead=task.lead,
+                    **{f"task_{f.name}": getattr(task, f.name) for f in fields(task)}, **view,
                 )  # fmt: skip
                 self.sent = torch.where(over[:, None, None], 0.0, sent[:, :2])
                 fresh.append((seen, state))
@@ -268,8 +340,13 @@ class Trainer:
                 motors, own = self.dynamics.motors, self.machine
                 q, _, _, qd = state[:, 7:].split((JOINTS, 3, 3, JOINTS), -1)
                 torque = motors.torque(motors.target(sent, lag, own), q, qd, own)
-                terms = self.world.score(body, command, task.stand, action, before, torque)
-                terms["uneven"] = task.after(body, env.step_dt)[1] / env.step_dt
+                after, uneven, _ = task.after(body, env.step_dt)
+                logit = self.world.rating(body, after.ref)
+                terms = self.world.score(body, after, logit, command, action, before, torque)
+                terms |= {
+                    "uneven": uneven / env.step_dt,
+                    "contact": (body.on == w.on).float().mean(-1),
+                }
                 on = (~over).float()
                 for k, x in {**terms, "fell": ended.float() / env.step_dt}.items():
                     x = x.mean() if k == "fell" else (x * on).sum() / on.sum().clamp(min=1)
@@ -338,15 +415,29 @@ class Trainer:
 
     def moments(self, size: int) -> Moment:
         """Random remembered moments from which walks are imagined."""
-        slots, robots = self.memory.windows(size, 1)
-        slots, d = slots[0], self.memory.data
+        d = self.memory.data
+        if self.sees:
+            slots, robots = self.memory.windows(2 * size, 1, 5 * MAPS - 10)
+            # A robot that fell again and again has had more maps since than are kept.
+            kept = self.map_count[robots] - d["view_map"][slots[0], robots] < MAPS
+            kept = kept.nonzero()[:size, 0]
+            slots, robots = slots[0, kept], robots[kept]
+        else:
+            slots, robots = self.memory.windows(size, 1)
+            slots = slots[0]
+        if len(slots) < size:
+            raise RuntimeError(f"only {len(slots)} of {size} moments still have their map")
         get = lambda name: d[name][slots, robots]  # noqa: E731
-        state = get("state")
-        task = Task(get("speed"), get("heading"), get("turn"), get("stand"), get("air"),
-                    get("lead"))  # fmt: skip
+        state, view = get("state"), None
+        task = Task(*(get(f"task_{f.name}") for f in fields(Task)))
+        if self.sees:
+            v = {k.removeprefix("view_"): get(k) for k in d if k.startswith("view_")}
+            wide = self.maps[v.pop("map") % MAPS, robots]
+            level = v.pop("level")
+            view = View(View.prepare(wide), v["frame"], level, zero=level, **v)
         return Moment(
             state, self.dynamics.observer(state), task, get("sent"),
-            self.memory.frames(slots, robots), get("lag"), get("imu"), self.machine[robots],
+            self.memory.frames(slots, robots), get("lag"), get("imu"), self.machine[robots], view,
         )  # fmt: skip
 
     def pushes(self, size: int) -> torch.Tensor:
@@ -358,11 +449,20 @@ class Trainer:
         hit = (t >= begin) & (t < last) & (torch.rand(size, device=dev) < cfg.pushed)
         return hit[..., None] * cfg.push * (2 * torch.rand(size, 3, device=dev) - 1)
 
-    def dream_step(self, m: Moment, push, evenness):
-        known = self.world.known(m)
+    def act(self, m: Moment) -> torch.Tensor:
+        proprio, told = self.world.told(m)
+        if self.sees:
+            age = m.view.age[:, None] * self.world.dt
+            _, lookups, _ = self.reader.look(proprio, told, age, m.view)
+            told = self.reader.collect(told, age, m.view, lookups)
         with torch.autocast("cuda", torch.bfloat16):
-            action = self.actor(self.world.seen(m))
-        return (*self.world.step(m, action.float(), push, evenness), known)
+            action = self.actor(torch.cat([proprio, told], -1))
+        return action.float()
+
+    def dream_step(self, m: Moment, push, evenness, threshold):
+        with torch.no_grad():
+            known = self.world.known(m)
+        return (*self.world.step(m, self.act(m), push, evenness, threshold), known)
 
     def dream(self) -> dict[str, torch.Tensor]:
         """Imagine walks, improve the policy on their return, then fit the critic to them."""
@@ -373,10 +473,12 @@ class Trainer:
         begin, end = cfg.even_from
         even = min(max((self.iteration - begin) / (end - begin), 0.0), 1.0)
         evenness = torch.tensor(even, device=self.device)
+        limit = self.walk.scheduled(self.walk.cfg.threshold) if self.sees else 1e-6
+        threshold = torch.tensor(max(limit, 1e-6), device=self.device)
         m, push = self.moments(cfg.dream_size), self.pushes(cfg.dream_size)
         ret, alive, rewards, ends, knowns = 0.0, 1.0, [], [], []
         for t in range(cfg.dream_steps):
-            m, reward, over, known = self._dream(m, push[t], evenness)
+            m, reward, over, known = self._dream(m, push[t], evenness, threshold)
             ret = ret + cfg.gamma**t * alive * reward
             alive = alive * (1 - over)
             rewards.append(reward.detach())
@@ -385,7 +487,7 @@ class Trainer:
         last = self.world.known(m)
         ceiling = BEST * self.world.dt / (1 - cfg.gamma)
         ret = ret + cfg.gamma**cfg.dream_steps * alive * self.critic(last).clamp(max=ceiling)
-        params = list(self.actor.net.parameters())
+        params = [p for module in self.acting for p in module.parameters()]
         size = descend(self.opts["actor"], params, -ret.mean(), clip=0.1)
         rewards, ends = torch.stack(rewards), torch.stack(ends)
         knowns = torch.stack([*knowns, last.detach()])
@@ -408,10 +510,26 @@ class Trainer:
             losses.append(loss.detach())
         return torch.stack(losses).mean()
 
+    def learn_landings(self, steps: int = 4, size: int = 2048) -> torch.Tensor | None:
+        """Teach the first four lookups where the feet of the simulator's robots landed."""
+        query, losses = self.reader.query, []
+        for _ in range(steps):
+            data = self.walk.landings.sample(size, min_age=12)
+            if data is None:
+                return None
+            loss = query.loss(*data)
+            descend(self.opts["landing"], list(query.parameters()), loss)
+            losses.append(loss.detach())
+        return torch.stack(losses).mean()
+
     # --- All of it --------------------------------------------------------------------------
 
     def iterate(self) -> dict[str, float]:
         cfg = self.cfg
+        done = min(self.iteration / cfg.iterations, 1.0)
+        rate = cfg.last_lr + (1 - cfg.last_lr) * 0.5 * (1 + math.cos(math.pi * done))
+        for group in (g for opts in self.opts.values() for o in opts for g in o.param_groups):
+            group["lr"] = cfg.lr * rate
         log = {f"sim/{k}": v for k, v in
                self.collect(cfg.steps[self.iteration % len(cfg.steps)]).items()}  # fmt: skip
         if len(self.memory) > cfg.fit_steps:
@@ -420,6 +538,10 @@ class Trainer:
                 for _ in range(cfg.dreams):
                     dreamt = self.dream()
                 log |= {f"dream/{k}": v for k, v in dreamt.items()}
+            if self.sees and (landing := self.learn_landings()) is not None:
+                log["dream/landing"] = landing
+        if self.sees:
+            log |= self.env.extras.get("log", {})
         self.iteration += 1
         return log
 
@@ -429,7 +551,7 @@ class Trainer:
                 "cfg": asdict(self.cfg), "iteration": self.iteration,
                 "sim_step": self.env.common_step_counter,
                 "actor": self.actor.state_dict(), "critic": self.critic.state_dict(),
-                "model": self.dynamics.state_dict(),
+                "model": self.dynamics.state_dict(), "walk": self.walk.state_dict(),
                 "opts": {k: [o.state_dict() for o in v] for k, v in self.opts.items()},
             }, path,
         )  # fmt: skip
@@ -440,6 +562,8 @@ class Trainer:
         self.actor.load_state_dict(d["actor"])
         self.critic.load_state_dict(d["critic"])
         self.dynamics.load_state_dict(d["model"])
+        if self.sees:
+            self.walk.load_state_dict(d["walk"])
         for k, group in self.opts.items():
             for o, state in zip(group, d["opts"][k], strict=True):
                 o.load_state_dict(state)

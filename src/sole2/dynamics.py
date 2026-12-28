@@ -61,6 +61,7 @@ class Body:
     rim: torch.Tensor  # (2, 16) clearances
     shin: torch.Tensor  # (2, 2)
     below: torch.Tensor  # (15,) height of the pelvis above the ground around it
+    ground: torch.Tensor  # (2,) height of the ground under the soles
 
     @property
     def yaw(self) -> torch.Tensor:
@@ -109,15 +110,17 @@ class Observer(nn.Module):
         c, s = torch.cos(yaw), torch.sin(yaw)
         x, y = self.around.unbind(-1)
         near = pos[..., None, :2] + torch.stack([c * x - s * y, s * x + c * y], -1)
+        sole = p[..., 4:, :] + arm
         return Body(
             pos=pos, rot=rot, q=q, vel=vel, spin=spin, qd=qd,
             torso=r[..., 1, :, :],
-            sole=p[..., 4:, :] + arm,
+            sole=sole,
             sole_vel=v[..., 4:, :] + torch.linalg.cross(w[..., 4:, :], arm),
             sole_yaw=torch.atan2(foot[..., 1, 0], foot[..., 0, 0]),
             rim=rim[..., 2] - SOLE_RADIUS - self.grid.sample(rim[..., :2]),
             shin=shin[..., 2] - self.grid.sample(shin[..., :2]),
             below=pos[..., 2:] - self.grid.sample(near),
+            ground=self.grid.sample(sole[..., :2]),
         )  # fmt: skip
 
 
