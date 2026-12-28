@@ -109,9 +109,12 @@ class Score(nn.Module):
         # In proportion to the speed: with one width for all, standing in front of an obstacle
         # earned most of the reward for slow walks, and fast ones gave no slope to start again.
         width = (0.6 * command[..., :2].norm(dim=-1)).clamp(min=0.25).square()
+        pace = torch.exp(-(v[..., :2] - command[..., :2]).square().sum(-1) / width)
         return {
-            "velocity": torch.exp(-(v[..., :2] - command[..., :2]).square().sum(-1) / width),
-            "turning": torch.exp(-(body.spin[..., 2] - command[..., 2]).square() / 0.25),
+            "velocity": pace,
+            # Only for those who also walk as told: with a full reward for keeping the course,
+            # standing was better than any obstacle that is passed less than about 60% of the time.
+            "turning": pace * torch.exp(-(body.spin[..., 2] - command[..., 2]).square() / 0.25),
             "alive": torch.ones_like(height),
             "leaning": 1 - torch.exp(-lean / 2 / 0.2),
             "vertical_velocity": body.vel[..., 2].square().clamp(max=4),

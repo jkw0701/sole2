@@ -157,4 +157,4 @@ def test_standing_still_pays_little_at_every_commanded_speed(trainer):
         command = torch.zeros(N, 3, device="cuda")
         command[:, 0] = speed
         terms = trainer.world.score(body, task, logit, command, still, still, still)
-        assert (terms["velocity"] < 0.07).all()
+        assert (terms["velocity"] < 0.07).all() and (terms["turning"] < 0.07).all()
