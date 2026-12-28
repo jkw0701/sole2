@@ -61,6 +61,22 @@ HIGH_STEPS = ("climb_up", "climb_down", "consecutive", "ame2_boxes")
 """Kinds where stepping down half a metre is not a fall into a pit."""
 
 
+def proprio_frame(spin, gravity, bend, speed, action) -> torch.Tensor:
+    """One step of what the policy feels; ``bend`` is relative to the default posture."""
+    return torch.cat([0.25 * spin, gravity, bend, 0.05 * speed, 0.25 * action], -1)
+
+
+def with_errors(frame: torch.Tensor, imu_error: torch.Tensor) -> torch.Tensor:
+    """Noise, and the gyroscope's (3) and the attitude's (2) errors of this walk."""
+    size = torch.cat([frame.new_full((3,), 0.05), frame.new_full((3,), 0.05),
+                      frame.new_full((29,), 0.01), frame.new_full((29,), 0.075),
+                      frame.new_zeros(29)])  # fmt: skip
+    lasting = torch.cat(
+        [0.25 * imu_error[:, :3], imu_error[:, 3:], frame.new_zeros(len(frame), 88)], -1
+    )
+    return frame + size * (2 * torch.rand_like(frame) - 1) + lasting
+
+
 @dataclass(kw_only=True)
 class WalkCfg:
     names: tuple[str, ...] = terrain.TRAIN
@@ -459,22 +475,12 @@ class Walk:
 
     def _update_proprio(self) -> None:
         data = self.robot.data
-        frame = torch.cat(
-            [
-                0.25 * data.root_link_ang_vel_b,
-                data.projected_gravity_b,
-                data.joint_pos_biased - self.q0,
-                0.05 * data.joint_vel,
-                0.25 * self.env.action_manager.action,
-            ], -1,
+        frame = proprio_frame(
+            data.root_link_ang_vel_b, data.projected_gravity_b, data.joint_pos_biased - self.q0,
+            data.joint_vel, self.env.action_manager.action,
         )  # fmt: skip
         if self.cfg.noise:
-            size = torch.cat([frame.new_full((3,), 0.05), frame.new_full((3,), 0.05),
-                              frame.new_full((29,), 0.01), frame.new_full((29,), 0.075),
-                              frame.new_zeros(29)])  # fmt: skip
-            frame = frame + size * (2 * torch.rand_like(frame) - 1)
-            frame[:, :3] += 0.25 * self.imu_error[:, :3]
-            frame[:, 3:5] += self.imu_error[:, 3:]
+            frame = with_errors(frame, self.imu_error)
         rolled = torch.cat([self.history[:, 1:], frame[:, None]], 1)
         self.history = torch.where(self.fresh[:, None, None], frame[:, None], rolled)
         self.proprio = self.history.flatten(1)
