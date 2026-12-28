@@ -24,6 +24,7 @@ WEIGHTS = {
     "leaning": -1.0, "vertical_velocity": -0.2, "rocking": -0.02, "action_rate": -0.05,
     "low_affordance": -1.0, "joint_limits": -10.0, "torques": -5e-6, "off_pose": -1.0, "foot_slip": -0.5,
     "low_swing": -0.5, "narrow_stance": -2.0, "low_pelvis": -1.0, "stepping_in_place": -0.5,
+    "flight": -2.0,
 }  # fmt: skip
 """Per second."""
 UNEVEN = -0.3
@@ -131,6 +132,9 @@ class Score(nn.Module):
             "narrow_stance": ((0.14 - apart) / 0.14).clamp(0, 1),
             "low_pelvis": ((0.62 - height) / 0.1).clamp(0, 1),
             "stepping_in_place": (1 - soft).sum(-1) * task.stand,
+            # Both feet off the ground: without this the policy learned to hop on both at once,
+            # which passes the benchmark, and which even steps do not rule out.
+            "flight": 1 - torch.exp(-(body.clearance.amin(-1) - 0.002).clamp(min=0) / 0.02),
         }
 
 

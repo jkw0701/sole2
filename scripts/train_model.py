@@ -71,7 +71,7 @@ def main() -> None:
                 writer.add_scalar(k, v, it)
             shown = ("sim/reward", "sim/velocity", "sim/turning", "sim/fell", "dream/reward",
                      "dream/survival", "dream/gradient", "dream/critic", "model/loss",
-                     "model/drift_pos_cm", "dream/landing", "sim/contact", "sim/stalled",
+                     "model/drift_pos_cm", "dream/landing", "sim/contact", "sim/stalled", "sim/flight",
                      "Walk/success_first", "Walk/success_all", "Walk/open_levels", "time/iteration_s")  # fmt: skip
             print(it, *(f"{k.split('/', 1)[1] if 'dream/r' not in k else k}={log[k]:.3g}"
                         for k in shown if k in log), flush=True)  # fmt: skip

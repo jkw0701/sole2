@@ -58,7 +58,7 @@ def main() -> None:
     zeros = lambda: torch.zeros(n, device=dev)  # noqa: E731
     going, fell, steps, off, moved, turned = ~zeros().bool(), zeros().bool(), *(
         zeros() for _ in range(4))  # fmt: skip
-    forward, slip, lift = zeros(), zeros(), torch.zeros(n, 2, device=dev)
+    forward, slip, flying, lift = zeros(), zeros(), zeros(), torch.zeros(n, 2, device=dev)
     lifts, strides, frames, start = [], [], [], d.root_link_pos_w[:, :2].clone()
     with torch.inference_mode():
         w._seen = None  # the commands above came after the reset's observations
@@ -80,6 +80,7 @@ def main() -> None:
             forward += late * v[:, 0]
             off += late * (v - command[:, :2]).norm(dim=-1)
             turned += late * command[:, 2].abs()
+            flying += late * ~w.on.any(1)
             slip += late * (w.sole_vel[..., :2].norm(dim=-1) * w.on).sum(-1)
             moved = torch.where(going, (d.root_link_pos_w[:, :2] - start).norm(dim=-1), moved)
             landed = w.touchdown & late[:, None]
@@ -105,7 +106,7 @@ def main() -> None:
         print(line, f" ahead {mean(forward):.2f} m/s, error {mean(off):.2f} m/s,"
               f" heading {np.degrees(mean(turned)):.1f} deg, steps/s {rate:.1f},"
               f" lift {100 * float(up.median()):.1f} cm, step {100 * float(ahead.median()):.0f} cm,"
-              f" slip {mean(slip):.3f} m/s")  # fmt: skip
+              f" slip {mean(slip):.3f} m/s, both feet in the air {100 * mean(flying):.0f}%")  # fmt: skip
     if a.film:
         make_film(a.film, frames)
     env.close()

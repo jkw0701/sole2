@@ -148,6 +148,20 @@ def test_an_iteration_teaches_policy_and_lookups_and_can_be_resumed(trainer, tmp
     assert torch.equal(kept, query.net[0].weight)
 
 
+def test_hopping_costs_and_a_foot_on_the_ground_does_not(trainer):
+    state, task = trainer.state(), trainer.task()
+    still, logit = torch.zeros(N, 29, device="cuda"), torch.zeros(N, 2, device="cuda")
+
+    def flight(up: float) -> torch.Tensor:
+        raised = state.clone()
+        lowest = trainer.dynamics.observer(state).clearance.amin(-1)
+        raised[:, 2] += up - lowest
+        body = trainer.dynamics.observer(raised)
+        return trainer.world.score(body, task, logit, still[:, :3], still, still, still)["flight"]
+
+    assert (flight(0.0) < 0.01).all() and (flight(0.08) > 0.9).all()
+
+
 def test_standing_still_pays_little_at_every_commanded_speed(trainer):
     state = trainer.state()
     state[:, 36:42] = 0  # velocity and spin of the pelvis
