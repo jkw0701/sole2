@@ -7,7 +7,7 @@ from pathlib import Path
 import torch
 from torch import nn
 
-from sole2.drops import BLUR, NOMINAL_TOUCHDOWN, patch_points
+from sole2.drops import BLUR, NOMINAL_TOUCHDOWN, patch_points, sole_patch
 from sole2.heightgrid import HeightGrid
 
 CLAMP = 0.5
@@ -45,11 +45,11 @@ class TerrainLabel:
 
     def __init__(self, model: LabelModel, grid: HeightGrid):
         self.model, self.grid = model, grid
-        self.blurred = grid.blurred(BLUR)
+        self.blurred, self.patch = grid.blurred(BLUR), sole_patch(grid.device)
 
     def __call__(self, where: torch.Tensor, z_ref: torch.Tensor) -> torch.Tensor:
         """Logits for soles centred at ``where`` = (..., [x, y, yaw]) above stance height."""
-        patch = self.grid.sample(patch_points(where), self.blurred) - z_ref[..., None]
+        patch = self.grid.sample(patch_points(where, self.patch), self.blurred) - z_ref[..., None]
         return self.model(patch)
 
 

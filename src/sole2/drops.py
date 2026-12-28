@@ -169,10 +169,18 @@ def half_width(x: torch.Tensor) -> torch.Tensor:
     return torch.where((x < row[0] - 0.005) | (x > row[-1] + 0.005), -1.0, w + 0.005)
 
 
-def patch_points(where: torch.Tensor) -> torch.Tensor:
-    """World positions of the 28 patch points for soles at (x, y, yaw); (..., 28, 2)."""
+def sole_patch(device: str | torch.device) -> torch.Tensor:
+    """The 28 patch points in the sole's frame."""
     gx, gy = np.meshgrid(PATCH_X, PATCH_Y, indexing="ij")
-    p = torch.tensor(np.stack([gx, gy], -1).reshape(-1, 2), dtype=where.dtype, device=where.device)
+    return torch.tensor(np.stack([gx, gy], -1).reshape(-1, 2), dtype=torch.float, device=device)
+
+
+def patch_points(where: torch.Tensor, patch: torch.Tensor | None = None) -> torch.Tensor:
+    """World positions of the 28 patch points for soles at (x, y, yaw); (..., 28, 2).
+
+    Code that is compiled passes ``sole_patch``, or it would make the points anew on the CPU.
+    """
+    p = sole_patch(where.device).to(where.dtype) if patch is None else patch
     c, s = torch.cos(where[..., 2:3]), torch.sin(where[..., 2:3])
     x = where[..., 0:1] + c * p[:, 0] - s * p[:, 1]
     y = where[..., 1:2] + s * p[:, 0] + c * p[:, 1]
