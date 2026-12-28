@@ -13,17 +13,17 @@ gains, torso mass and delay as in the training of AME-2.
 import argparse
 import json
 import os
-from dataclasses import asdict
 from pathlib import Path
 
 os.environ.setdefault("MUJOCO_GL", "egl")
 
 import numpy as np
 import torch
-from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
+from mjlab.rl import RslRlVecEnvWrapper
 
 from sole2 import terrain
-from sole2.task import WalkEnv, make_env_cfg, make_runner_cfg
+from sole2.load import load_policy, reads_freely
+from sole2.task import WalkEnv, make_env_cfg
 from sole2.walk import WalkCfg
 
 LEVELS, SEEDS, ROBOTS = (1, 3, 5, 7, 9, 10), (1000, 1001), 8
@@ -54,10 +54,9 @@ def bench_cfg(
 
 
 def run(checkpoint: str, cfg) -> dict[str, np.ndarray]:
+    cfg.walk.free_lookups = reads_freely(checkpoint)
     env = RslRlVecEnvWrapper(WalkEnv(cfg, "cuda:0"))
-    runner = MjlabOnPolicyRunner(env, asdict(make_runner_cfg(1, "bench")), None, "cuda:0")
-    runner.load(checkpoint)
-    policy = runner.get_inference_policy("cuda:0")
+    policy = load_policy(checkpoint, env)
     walk, n = env.unwrapped.walk, env.num_envs
     first = torch.zeros(n, dtype=torch.bool, device="cuda")
     result = {k: torch.zeros(n, device="cuda") for k in ("ok", "progress", "seconds", "fell")}

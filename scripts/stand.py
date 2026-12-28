@@ -14,17 +14,17 @@ may still creep away at a few cm/s when the attitude sensor is a degree wrong.
 
 import argparse
 import os
-from dataclasses import asdict
 
 os.environ.setdefault("MUJOCO_GL", "egl")
 
 import numpy as np
 import torch
-from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
+from mjlab.rl import RslRlVecEnvWrapper
 
 from sole2.deploy import ANCHOR
+from sole2.load import load_policy, reads_freely
 from sole2.maps import to_frame
-from sole2.task import WalkEnv, make_env_cfg, make_runner_cfg
+from sole2.task import WalkEnv, make_env_cfg
 from sole2.walk import WalkCfg
 
 ROBOTS = 1024
@@ -93,12 +93,14 @@ def main() -> None:
     p.add_argument("--seconds", type=float, default=12.0)
     p.add_argument("--bare", action="store_true")
     a = p.parse_args()
-    env = RslRlVecEnvWrapper(WalkEnv(standing_cfg(a.errors, a.encoder), "cuda:0"))
-    runner = MjlabOnPolicyRunner(env, asdict(make_runner_cfg(1, "stand")), None, "cuda:0")
+    cfg, freely = standing_cfg(a.errors, a.encoder), {reads_freely(c) for c in a.checkpoints}
+    if len(freely) > 1:
+        raise SystemExit("policies of the two trainers read maps differently: one kind at a time")
+    cfg.walk.free_lookups = freely.pop()
+    env = RslRlVecEnvWrapper(WalkEnv(cfg, "cuda:0"))
     lines = []
     for checkpoint in a.checkpoints:
-        runner.load(checkpoint)
-        policy = runner.get_inference_policy("cuda:0")
+        policy = load_policy(checkpoint, env)
         far, ground, fell = moved(env, policy, a.walk, a.seconds, a.bare)
         shares = ", ".join(f"over {d} m {100 * (far > d).mean():.1f}%" for d in (0.3, 0.5, 1.0))
         by = (f"{k} {100 * (far[ground == i] > 0.5).mean():.0f}%" for i, k in enumerate(GROUNDS))

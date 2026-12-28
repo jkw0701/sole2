@@ -9,7 +9,6 @@ shuffles from one that steps, so this measures the steps themselves.
 
 import argparse
 import os
-from dataclasses import asdict
 
 os.environ.setdefault("MUJOCO_GL", "egl")
 
@@ -18,30 +17,19 @@ import mujoco
 import numpy as np
 import torch
 from film import FPS, H, W
-from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
+from mjlab.rl import RslRlVecEnvWrapper
 
 from sole2 import terrain
-from sole2.firstorder import Walker, grow_pushes
+from sole2.firstorder import grow_pushes
+from sole2.load import load_policy, reads_freely
 from sole2.robot import robot_cfg
-from sole2.task import WalkEnv, make_env_cfg, make_runner_cfg
+from sole2.task import WalkEnv, make_env_cfg
 from sole2.walk import WalkCfg
 
 ASKS = (("stand", 0.0), ("0.3 m/s", 0.3), ("0.5 m/s", 0.5), ("0.7 m/s", 0.7), ("1.0 m/s", 1.0),
         ("sticks", None))  # fmt: skip
 EACH = 256
 SECONDS = 12
-
-
-def load(path: str, env: RslRlVecEnvWrapper):
-    d = torch.load(path, map_location="cuda", weights_only=False)
-    if "actor_state_dict" in d:
-        runner = MjlabOnPolicyRunner(env, asdict(make_runner_cfg(1, "check")), None, "cuda:0")
-        runner.load(path)
-        return runner.get_inference_policy("cuda:0")
-    actor = Walker(tuple(d["cfg"]["actor"])).cuda().eval()
-    actor.load_state_dict(d["actor"])
-    walk = env.unwrapped.walk
-    return lambda obs: actor(torch.cat([obs["proprio"], walk.command], -1))
 
 
 def main() -> None:
@@ -53,13 +41,13 @@ def main() -> None:
     torch.manual_seed(a.seed)
     walk = WalkCfg(names=("flat",), levels=(1,), roam_share=0.0, pause_share=0.0, stand_share=0.0,
                    hump_share=0.0, pushes=((0, 1.0), (1, 1.0)),
-                   aside=((0, 0.0), (1, 0.0)))  # fmt: skip
+                   aside=((0, 0.0), (1, 0.0)), free_lookups=reads_freely(a.checkpoint))  # fmt: skip
     cfg = make_env_cfg(EACH * len(ASKS), walk)
     cfg.rewards, cfg.seed = {}, a.seed
     cfg.events["schedule"].func = grow_pushes
     env = RslRlVecEnvWrapper(WalkEnv(cfg, "cuda:0"))
     raw, w = env.unwrapped, env.unwrapped.walk
-    policy, d = load(a.checkpoint, env), raw.scene["robot"].data
+    policy, d = load_policy(a.checkpoint, env), raw.scene["robot"].data
     obs, _ = env.reset()
     group = torch.arange(raw.num_envs, device="cuda") // EACH
     for i, (_, speed) in enumerate(ASKS):

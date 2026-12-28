@@ -13,7 +13,6 @@ blue arrow shows where they are asked to go.
 
 import argparse
 import math
-from dataclasses import asdict
 
 import film
 import mujoco
@@ -21,14 +20,15 @@ import numpy as np
 import torch
 from benchmark import bench_cfg
 from film import FPS, H, W
-from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
+from mjlab.rl import RslRlVecEnvWrapper
 from PIL import Image
 
 from sole2 import terrain
+from sole2.load import load_policy, reads_freely
 from sole2.maps import to_world
 from sole2.robot import robot_cfg
 from sole2.sticks import LEG, TOUR
-from sole2.task import WalkEnv, make_runner_cfg
+from sole2.task import WalkEnv
 
 
 def main() -> None:
@@ -52,12 +52,11 @@ def main() -> None:
     torch.manual_seed(0)
     cfg = bench_cfg(a.speed, kinds, (a.level,), (1000,), 1)
     cfg.walk.encoder = a.encoder
+    cfg.walk.free_lookups = reads_freely(a.checkpoint)
     cfg.episode_length_s = max(cfg.episode_length_s, a.seconds + 1)
     env = RslRlVecEnvWrapper(WalkEnv(cfg, "cuda:0"))
     raw, walk = env.unwrapped, env.unwrapped.walk
-    runner = MjlabOnPolicyRunner(env, asdict(make_runner_cfg(1, "video")), None, "cuda:0")
-    runner.load(a.checkpoint)
-    policy = runner.get_inference_policy("cuda:0")
+    policy = load_policy(a.checkpoint, env)
     robot, frames = raw.scene["robot"], []
     obs, _ = env.reset()
     ended, fell = np.zeros(len(kinds), dtype=bool), np.zeros(len(kinds), dtype=bool)
