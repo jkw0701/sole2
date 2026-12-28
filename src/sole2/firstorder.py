@@ -65,6 +65,8 @@ class TrainCfg:
     dream_steps: int = 32
     pushed: float = 0.3
     push: float = PUSH
+    longest_slope: float = 0.5
+    """Largest gradient of an imagined walk's return in one of its actions."""
     gamma: float = 0.99
     lam: float = 0.95
     lr: float = 2e-4
@@ -220,6 +222,25 @@ def descend(opts, params, loss: torch.Tensor, clip: float | None = None) -> torc
     for o in opts:
         o.step()
     return size
+
+
+class Limit(torch.autograd.Function):
+    """Passes actions on, but shortens the gradient that comes back to each robot's.
+
+    Through 32 steps of contacts the gradients of a few walks explode. Limiting only their mean
+    let one walk in a hundred decide where the policy went.
+    """
+
+    @staticmethod
+    def forward(ctx, action: torch.Tensor, longest: float) -> torch.Tensor:
+        ctx.longest = longest
+        return action.view_as(action)
+
+    @staticmethod
+    def backward(ctx, slope: torch.Tensor):
+        # The loss is a mean over the walks: ``longest`` is for one walk's own return.
+        size = slope.norm(dim=-1, keepdim=True) * len(slope)
+        return slope * (ctx.longest / size.clamp(min=ctx.longest)), None
 
 
 def td_lambda(reward, over, value, gamma: float, lam: float) -> torch.Tensor:
@@ -461,7 +482,7 @@ class Trainer:
             told = self.reader.collect(told, age, m.view, lookups)
         with torch.autocast("cuda", torch.bfloat16):
             action = self.actor(torch.cat([proprio, told], -1))
-        return action.float()
+        return Limit.apply(action.float(), self.cfg.longest_slope)
 
     def dream_step(self, m: Moment, push, evenness, threshold):
         with torch.no_grad():

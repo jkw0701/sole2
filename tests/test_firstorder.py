@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from sole2.firstorder import KNOWN, Memory, TrainCfg, Trainer, flat_env_cfg, td_lambda
+from sole2.firstorder import KNOWN, Limit, Memory, TrainCfg, Trainer, flat_env_cfg, td_lambda
 from sole2.imagine import WEIGHTS
 from sole2.policy import FRAME, HISTORY
 from sole2.task import WalkEnv
@@ -127,3 +127,12 @@ def test_td_lambda_ends_at_a_fall():
     value = torch.full((4, 1), 10.0)
     returns = td_lambda(reward, over, value, 0.9, 1.0)
     assert returns[:, 0].tolist() == pytest.approx([1.9, 1.0, 10.0])
+
+
+def test_no_single_walk_decides_where_the_policy_goes():
+    action = torch.zeros(4, 29, requires_grad=True)
+    slope = torch.zeros(4, 29)
+    slope[0, 0], slope[1, 1], slope[2, 2] = 1000.0, -0.1, 0.4
+    (Limit.apply(action, 0.5) * slope).sum(-1).mean().backward()
+    assert torch.allclose(4 * action.grad.norm(dim=-1), torch.tensor([0.5, 0.1, 0.4, 0.0]))
+    assert (action.grad * slope >= 0).all()
