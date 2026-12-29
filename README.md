@@ -41,8 +41,10 @@ of this repository**: start with steps 1 to 4 below. Tests that need trained fil
 |  | Mean of the last policies: `python scripts/average.py P.pt outputs/runs/NAME/model_*.pt` (list the ones you want) | 5 s |
 |  | Walking sideways and backwards: `python scripts/train.py NAME --resume P.pt --hold P.pt --iterations 20500` | 2 h 40 min |
 |  | Fine-tuning of that policy: add `--encoder E.pt --envs 2048 --iterations 22500`, then average again | 2 h |
+| 3 and 4, the paper's way | `python scripts/train_model.py NAME --encoder E.pt --iterations 26000` (walking ahead only, no export yet) | 6 h 20 min |
 | 5. Benchmark: 34 kinds of terrain, 3264 walks | `python scripts/benchmark.py P.pt --encoder E.pt` | 3 min |
 |  | Does it stand when told to? 1024 robots: `python scripts/stand.py P.pt --encoder E.pt` (`--walk 3`: stop after walking, `--bare`: without the controller's position hold) | 1 min |
+|  | Gait, speed and drift on a flat floor: `python scripts/check_flat.py P.pt` | 1 min |
 |  | All directions and speeds, changing sticks: `python scripts/directions.py P.pt --encoder E.pt` | 17 min |
 | 6. Export | `python scripts/export.py P.pt outputs/robot --encoder E.pt` | 10 s |
 | 7. Other simulators (sim2sim) | `python scripts/sim2sim.py outputs/robot --kinds all --levels 1,3,5,7,9,10 --seeds 2` | 6 min |
@@ -71,7 +73,7 @@ of this repository**: start with steps 1 to 4 below. Tests that need trained fil
 
 ## Results
 
-The final policy was trained for 22,000 iterations: 14,200 for walking ahead and the rest mostly for walking sideways and
+The final policy (PPO) was trained for 22,000 iterations: 14,200 for walking ahead and the rest mostly for walking sideways and
 backwards. **Everything here is measured in simulation.**
 
 ### Comparison with the paper (its Table 2)
@@ -171,7 +173,44 @@ direction, at 0.3 to 1.0 m/s ahead and at 0.3 to 0.5 m/s otherwise (14,688 walks
 | Standing for 20 s, then walking, pushed with 100 N every 3 s | 42/42 (100%) |
 | Walk for 3 s, then stand for 12 s; errors once / twice as large | 70/72 (97.2%) / 65/72 (90.3%) |
 
+### The second trainer: through a learned model, as in the paper
+
+`scripts/train_model.py` trains the way the paper does: a network learns how the robot moves, the policy is improved by
+gradients through walks imagined with it, the real encoder makes the maps from the first iteration on, and the policy has
+four free lookups. One training, 26,000 iterations (paused once at 8,000 for measurements), one run of each test, the PPO policy measured again with the same scripts.
+**This policy walks ahead and turns; it was not trained to cross terrain sideways or backwards. It cannot be exported to the robot yet:** `export.py` and
+the controller do not know the free lookups, so the tests with the robot's own code are missing too.
+
+| Test | Learned model | PPO |
+|---|---|---|
+| Identical robots, all 34 kinds / HARD | 94.0 / **72.4** | **95.1** / 70.8 |
+| Robots that differ, all 34 kinds / HARD | 94.4 / **74.5** | **94.9** / 72.7 |
+| The 13 kinds not used for training (robots that differ) | 87.9 | **90.5** |
+| Standing from the start: moved more than 50 cm, with / without the position hold | **0.0% / 0.0%** | 0.5% / 2.8% |
+| Standing after 3 s of walking: the same | **0.0% / 0.3%** | 3.0% / 19.0% |
+| Standing after 3 s of walking: fell, with the position hold | **0.1%** | 1.8% |
+| Flat floor, error of the speed at 0.3 to 1.0 m/s, robots that differ and are pushed | **0.05 to 0.08 m/s** | 0.17 to 0.18 m/s |
+| Flat floor, length of a step at 0.7 m/s | 19 cm | **43 cm** |
+
+| Terrain family (identical robots) | Learned model | PPO |
+|---|---|---|
+| Flat and rough ground | 99.9 | 100.0 |
+| Stairs | 96.4 | **99.0** |
+| High steps up and down | 74.5 | **79.7** |
+| Gaps | 94.5 | **100.0** |
+| Obstacles | **99.5** | 97.7 |
+| Stepping stones and beams | 92.0 | 91.1 |
+| Pallets and mixed terrain | 98.7 | 97.9 |
+
+- On terrain the two are about equal: with one training each, differences of 1 to 2 points mean little. The new policy stands
+  far better and keeps its speed better.
+- It takes short, quick steps, about 3.6 per second at 0.7 m/s against 1.7. That probably explains the wide gaps (78% against 100%).
+  One high step up is worse too (49% against 67%).
+- Always run `check_flat.py` as well: an earlier policy scored 92.2 / 69.0 while hopping on both feet.
+
 ### Known weaknesses
+
+Of the PPO policy:
 
 - **Stopping on sparse footholds.** Told to stop in the middle of stepping stones, gaps, beams or pallets (levels 1
   to 5), the robot fell in 26 of 75 walks. It hardly ever falls there if it keeps walking. The controller also stops
@@ -193,19 +232,19 @@ policy to the next, so average only policies that stand well.
 
 ## Differences from the paper
 
-Where the paper gives no value, one was chosen here.
+Where the paper gives no value, one was chosen here. This table is about the PPO policy; the second trainer follows below.
 
 | Topic | Paper | Here | Reason |
 |---|---|---|---|
-| Learning algorithm | Model-based, through a learned dynamics model | PPO | Provided by mjlab |
+| Learning algorithm | Model-based, through a learned dynamics model | PPO; a second trainer works as in the paper | Provided by mjlab |
 | Terrain | Table 11: easiest and hardest value for 34 kinds | The same values; the start platform, the depth of pits and the footprint of some objects were chosen here | Not in the table. Numbers can be compared, but the terrain is not identical |
 | Encoder's estimate of its own motion | Learned | Computed from the legs and the IMU | The learned estimate did not train here, and the paper's Table 8 shows little difference |
-| Where the policy reads the map | 4 footholds and 4 free points | 4 footholds and a coarse view of the whole map | Free points cannot be trained with PPO |
+| Where the policy reads the map | 4 footholds and 4 free points | 4 footholds and a coarse view of the whole map | This PPO code passes no gradient to the lookups, so it cannot train free points |
 | Direction of travel | Ahead only | Once walking ahead is learned, half of the practice goes sideways and backwards, while walking ahead and standing are held as they are (`HOLD` in `ppo.py`) | An operator can push the stick anywhere |
 | End of a walk after a bad step, sideways and backwards | Ahead: the limit rises to 0.5 within 10,000 iterations | Only where there are pits, from 0.2 to 0.5, and only new ground pays | With 0.5 from the start the robots stayed on the easy levels; on stairs they walked to and fro in front of the first step |
 | Map behind the robot | Not mentioned | The encoder remembers 2.28 m behind the robot and is also trained on sideways and backward walks | The LiDAR sees nothing within 1 m behind the robot. With a memory of 1 m the height of the next step back was off by 22 cm on average |
 | Turning command | Turning rate | Heading | Keeps the robot from drifting off course |
-| Rewards | Velocity +2, turning rate +1, alive +0.25, penalties of unstated size | Mostly the distance covered; penalties for posture and heading | With the first version, standing in front of an obstacle paid as much as walking |
+| Rewards | Velocity +2, turning rate +1, alive +0.25, penalties of unstated size | Mostly the distance covered, with a smaller reward for velocity; penalties for posture and heading | With the first version, standing in front of an obstacle paid as much as walking |
 | Curriculum | Success-guided, 10 levels | A level opens at 10% success on the one before; more time where walks fail; up to level 12, about 20% beyond Table 11 | Details are not in the paper. The hardest test should not be the end of the training range |
 | Left-right symmetry | In the reward | Also, every experience is used twice, once mirrored | Twice the experience in the same time |
 | Maps during training | The encoder in the loop | Imitated encoder errors, the real encoder only at the end | Four times as fast. On hard terrain the same policy scored 61% and 60% with the two kinds of maps |
@@ -215,6 +254,21 @@ Where the paper gives no value, one was chosen here.
 | LiDAR points on the robot itself | Not mentioned | Points within 8 cm of the body are dropped | With 3 cm, a mount that is off by one degree makes the legs look like a hump |
 | Ankle and waist torque | Not mentioned | 35 Nm (mjlab's default: 50) | Value in the manufacturer's URDF |
 | Joint protection | Penalty at the joint limits | Stronger, and one for fast joints | The ankles struck their end stops |
+
+### The second trainer
+
+`train_model.py` follows the paper in the learning algorithm, the encoder in the loop, the free lookups and the main rewards (velocity
++2, turning rate +1, alive +0.25). It differs in the following; the rows above on terrain, the encoder's own motion and memory, and the ankle and waist torque hold for it too, and so does the
+one on the curriculum, but with the paper's 10 levels.
+
+| Topic | Paper | Here | Reason |
+|---|---|---|---|
+| Robots | 8192 | 2048 | Memory of the GPU |
+| Width of the velocity reward | Widens with the commanded speed for quadrupeds; not stated for the G1 | 0.6 × the commanded speed, at least 0.25 m/s | With a narrow one the robots stopped in front of obstacles |
+| Gradient | Not mentioned | Limited for each imagined walk | 1% of the walks carried nearly all of it, and learning stalled |
+| Turning reward | +1 | Multiplied by the velocity reward | Standing still earned it in full, and the policy learned to stop |
+| Both feet in the air | Not mentioned | Penalty of 2 | The policy hopped |
+| Size of the other penalties | Partly unstated | Chosen here | |
 
 ## Files
 
@@ -227,6 +281,8 @@ Where the paper gives no value, one was chosen here.
 | `src/sole2/maps.py`, `perception.py`, `odometry.py` | Maps the policy reads (imitated or from the encoder), leg odometry |
 | `src/sole2/walk.py`, `policy.py`, `task.py` | The walking task, the policy network, rewards and settings |
 | `src/sole2/ppo.py`, `mirror.py` | Reinforcement learning, mirrored experience |
+| `src/sole2/firstorder.py`, `dynamics.py`, `imagine.py`, `kinematics.py`, `gaze.py` | The second trainer: training loop, learned model of the robot, imagined walks and their rewards, foot positions, free lookups |
+| `src/sole2/load.py` | Loads policies of both trainers |
 | `src/sole2/deploy.py`, `mjrobot.py` | Export, the controller in Python, robot and sensors in ordinary MuJoCo |
 | `src/sole2/isaac.py`, `scripts/physx_server.py` | The link to Isaac Sim's physics; the second runs in Isaac Sim's Python |
 | `scripts/film.py` | Drawing of the videos |
@@ -236,6 +292,7 @@ Where the paper gives no value, one was chosen here.
 ## Sources
 
 - Method: the SOLE paper, linked above.
+- Scheme of the second trainer: [SuperMimic](https://github.com/HybridRobotics/supermimic) (Apache-2.0); the code here is our own.
 - Training framework and robot model: [mjlab](https://github.com/mujocolab/mjlab).
 - `src/sole2/assets/mid360.npz`: scan pattern of the MID-360, converted from
   [livox_laser_simulation](https://github.com/Livox-SDK/livox_laser_simulation) (MIT License).
