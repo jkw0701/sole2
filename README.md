@@ -41,7 +41,7 @@ of this repository**: start with steps 1 to 4 below. Tests that need trained fil
 |  | Mean of the last policies: `python scripts/average.py P.pt outputs/runs/NAME/model_*.pt` (list the ones you want) | 5 s |
 |  | Walking sideways and backwards: `python scripts/train.py NAME --resume P.pt --hold P.pt --iterations 20500` | 2 h 40 min |
 |  | Fine-tuning of that policy: add `--encoder E.pt --envs 2048 --iterations 22500`, then average again | 2 h |
-| 3 and 4, the paper's way | `python scripts/train_model.py NAME --encoder E.pt --iterations 26000` (walking ahead only, no export yet) | 6 h 20 min |
+| 3 and 4, the paper's way | `python scripts/train_model.py NAME --encoder E.pt --iterations 26000` (walking ahead only) | 6 h 20 min |
 | 5. Benchmark: 34 kinds of terrain, 3264 walks | `python scripts/benchmark.py P.pt --encoder E.pt` | 3 min |
 |  | Does it stand when told to? 1024 robots: `python scripts/stand.py P.pt --encoder E.pt` (`--walk 3`: stop after walking, `--bare`: without the controller's position hold) | 1 min |
 |  | Gait, speed and drift on a flat floor: `python scripts/check_flat.py P.pt` | 1 min |
@@ -178,8 +178,8 @@ direction, at 0.3 to 1.0 m/s ahead and at 0.3 to 0.5 m/s otherwise (14,688 walks
 `scripts/train_model.py` trains the way the paper does: a network learns how the robot moves, the policy is improved by
 gradients through walks imagined with it, the real encoder makes the maps from the first iteration on, and the policy has
 four free lookups. One training, 26,000 iterations (paused once at 8,000 for measurements), one run of each test, the PPO policy measured again with the same scripts.
-**This policy walks ahead and turns; it was not trained to cross terrain sideways or backwards. It cannot be exported to the robot yet:** `export.py` and
-the controller do not know the free lookups, so the tests with the robot's own code are missing too.
+**This policy walks ahead and turns; it was not trained to cross terrain sideways or backwards.** `export.py` takes policies of
+both trainers, and the controllers run them unchanged.
 
 | Test | Learned model | PPO |
 |---|---|---|
@@ -202,6 +202,20 @@ the controller do not know the free lookups, so the tests with the robot's own c
 | Stepping stones and beams | 92.0 | 91.1 |
 | Pallets and mixed terrain | 98.7 | 97.9 |
 
+With the robot's own code (`sim2sim.py`), both policies on the same ground with the same errors of the robot:
+
+| Test | Walks | Learned model | PPO |
+|---|---|---|---|
+| MuJoCo, robot exactly like the model, levels 1 to 10 | 408 | 391 | 394 |
+| MuJoCo, `--flaws 1`, levels 1 to 10 | 408 | 383 | 391 |
+| Isaac Sim (PhysX), `--flaws 1`, levels 1 to 10 | 408 | 381 | 388 |
+| The same three, only levels 1 to 5 | 204 each | 203 / 202 / 204 | 204 / 203 / 204 |
+| Walk for 3 s, then stand for 12 s (`--flaws 1`, levels 1 to 5) | 36 | 36 | 35 |
+| Standing for 20 s, then walking, pushed with 100 N (the same) | 36 | 36 | 36 |
+| Walking in a circle for 30 s (the same) | 36 | 36 | 34 |
+
+- Many of its failures in these tests are not falls: in front of high steps up and wide gaps at levels 7 to 10 it does not get across in 20 s (6 to 11
+  of 408 walks). The PPO policy fell in all of its failed walks across the terrain.
 - On terrain the two are about equal: with one training each, differences of 1 to 2 points mean little. The new policy stands
   far better and keeps its speed better.
 - It takes short, quick steps, about 3.6 per second at 0.7 m/s against 1.7. That probably explains the wide gaps (78% against 100%).
