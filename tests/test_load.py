@@ -3,6 +3,7 @@
 import torch
 from mjlab.rl import RslRlVecEnvWrapper
 
+from sole2.deploy import DeployPolicy
 from sole2.encoder import Encoder
 from sole2.firstorder import TrainCfg, Trainer, terrain_env_cfg
 from sole2.load import load_policy, reads_freely
@@ -27,6 +28,16 @@ def test_a_saved_policy_acts_as_the_trained_one(tmp_path):
     path = str(tmp_path / "model.pt")
     trainer.save(path)
     assert reads_freely(path)
+    # The network for the robot, from the map itself instead of from what was read there. Before
+    # the wrapper below, which resets the robots.
+    walk, saved = trainer.walk, torch.load(path, map_location="cpu", weights_only=False)
+    age = (trainer.env.common_step_counter - walk.map_step)[:, None] * trainer.env.step_dt
+    with torch.no_grad():
+        action, lookups = DeployPolicy(saved).cuda()(
+            walk.proprio, walk.command, age, walk.maps.values
+        )
+    assert torch.allclose(action, wanted, atol=1e-4)
+    assert torch.allclose(lookups, walk.lookups[:, :4], atol=1e-5)
     query = trainer.reader.query.net[0].weight
     kept = query.detach().clone()
     with torch.no_grad():

@@ -16,7 +16,8 @@ REPLAY = Path(__file__).parents[1] / "outputs" / "controller_build" / "replay"
 
 
 @pytest.mark.skipif(not REPLAY.exists(), reason="build deploy/controller first")
-def test_both_control_loops_answer_the_same_inputs_alike(folder, tmp_path):
+def test_both_control_loops_answer_the_same_inputs_alike(either_folder, tmp_path):
+    folder = either_folder
     robot, rng = Controller(folder / "robot"), np.random.default_rng(0)
     rate, phase = rng.uniform(0.3, 1.5, 29), rng.uniform(0, 2 * np.pi, 29)
     inputs, wanted, shifts = [], [], []

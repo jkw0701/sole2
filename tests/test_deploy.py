@@ -13,7 +13,8 @@ from sole2.odometry import CARRIES, CORNERS
 from sole2.policy import PROPRIO
 
 
-def test_exported_policy_equals_the_trained_one(folder):
+def test_exported_policy_equals_the_trained_one(either_folder):
+    folder = either_folder
     policy = DeployPolicy(torch.load(folder / "model.pt", weights_only=False))
     robot = Controller(folder / "robot")
     rng = np.random.default_rng(0)

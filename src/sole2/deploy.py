@@ -23,7 +23,7 @@ from sole2.encoder import STATE, Encoder
 from sole2.maps import NX, NY, RES, X0, Y0, smooth
 from sole2.odometry import CORNERS, Odometry
 from sole2.perception import OFF_X, OFF_Y
-from sole2.policy import FRAME, HISTORY, PROPRIO, READING, Reader, SoleActor
+from sole2.policy import FRAME, HISTORY, LOOKUPS, PROPRIO, READING, Reader, SoleActor
 from sole2.robot import ACTION_SCALE, MACHINE_TYPE, MOTOR_SPEED, robot_cfg
 from sole2.sensors import (
     CAMERA_MOUNT,
@@ -56,10 +56,33 @@ to the command per metre that the robot is off, and how far off (m) counts at mo
 
 
 class DeployPolicy(nn.Module):
-    """Proprioception, command, age of the map and the map to joint actions."""
+    """Proprioception, command, age of the map and the map to joint actions.
+
+    Policies of both trainers take and give the same, so the controllers need not tell them apart.
+    Of the lookups they give the next touchdowns only, not those that a policy places freely.
+    """
 
     def __init__(self, checkpoint: dict):
         super().__init__()
+        self.free = "actor_state_dict" not in checkpoint
+        if self.free:
+            self._load_free(checkpoint)
+        else:
+            self._load_ppo(checkpoint)
+        self.eval()
+
+    def _load_free(self, checkpoint: dict) -> None:
+        """A policy of ``scripts/train_model.py``."""
+        from sole2.firstorder import Stepper
+        from sole2.gaze import FreeReader
+
+        if checkpoint["cfg"].get("encoder") is None:
+            raise ValueError("this policy was trained without a map, on level ground only")
+        self.actor, self.reader = Stepper(tuple(checkpoint["cfg"]["actor"])), FreeReader()
+        self.actor.load_state_dict(checkpoint["actor"])
+        self.reader.query.load_state_dict(checkpoint["walk"]["query"])
+
+    def _load_ppo(self, checkpoint: dict) -> None:
         obs = TensorDict(
             {"proprio": torch.zeros(1, PROPRIO), "reading": torch.zeros(1, READING)}, 1
         )
@@ -72,11 +95,12 @@ class DeployPolicy(nn.Module):
         self.actor.load_state_dict(checkpoint["actor_state_dict"])
         self.reader = Reader()
         self.reader.query.load_state_dict(checkpoint["walk"]["query"])
-        self.eval()
 
     def forward(self, proprio, command, age, values):
         _, lookups, coarse = self.reader.look(proprio, command, age, values)
         reading = self.reader.collect(command, age, values, lookups, coarse)
+        if self.free:
+            return self.actor(torch.cat([proprio, reading], -1)), lookups[:, :LOOKUPS]
         x = self.actor.obs_normalizer(torch.cat([proprio, reading], -1))
         x = torch.cat([x[:, :PROPRIO], self.actor.compress(x[:, PROPRIO:])], -1)
         return self.actor.mlp(x), lookups
@@ -352,7 +376,7 @@ class Controller:
         self.odometry, self.loads = Odometry(self.robot["imu"]), np.zeros(2)
         self.anchor = Anchor(**self.robot["anchor"])
         self.course = Course(**self.robot["course"])
-        self.lookups = np.zeros((4, 2), dtype=np.float32)
+        self.lookups = np.zeros((LOOKUPS, 2), dtype=np.float32)
 
     def push(self, accel, quat, dt: float) -> None:
         """A reading of the IMU's accelerometer, 500 times a second."""
