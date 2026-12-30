@@ -28,7 +28,28 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e . onn
 ```
 
 The defaults fit a GPU with 16 GB (RTX 5080). Trained networks and logs go to `outputs/`, which is **not part
-of this repository**: start with steps 1 to 4 below. Tests that need trained files are skipped until then.
+of this repository**: download them (next section) or start with steps 1 to 4 below. Tests that need trained
+files are skipped until then.
+
+## Trained policies
+
+The [release v0.1](https://github.com/jkw0701/sole2/releases/tag/v0.1) holds the trained networks. **They have only
+walked in simulation, never on a real robot.**
+
+| File | Content |
+|---|---|
+| `robot_model.tar.gz` | Policy of the model-based trainer (the paper's way), encoder and settings, ready to run; walks ahead only |
+| `robot_ppo.tar.gz` | The same for the PPO policy, which also walks sideways and backwards |
+| `model_based_26000.pt`, `ppo_22000.pt`, `encoder.pt` | Checkpoints of both policies and of the encoder, for steps 4 to 6 below |
+
+To let one walk, from the folder of the repository:
+
+```bash
+mkdir -p outputs && curl -L https://github.com/jkw0701/sole2/releases/download/v0.1/robot_model.tar.gz | tar xz -C outputs
+.venv/bin/python scripts/sim2sim.py outputs/robot_model --kinds stairs_up,stones,gaps --levels 5 --film walk.mp4
+```
+
+Load `.pt` files only from sources you trust: like all PyTorch checkpoints they can run code.
 
 ## Training and evaluation
 

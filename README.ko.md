@@ -25,6 +25,26 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e . onn
 
 GPU 메모리 16 GB(RTX 5080)에 맞춰져 있습니다.
 
+## 학습된 정책
+
+학습된 가중치는 [릴리스 v0.1](https://github.com/jkw0701/sole2/releases/tag/v0.1)에 있습니다. **시뮬레이션에서만
+걸어 보았고, 실제 로봇에서는 아직 시험하지 않았습니다.**
+
+| 파일 | 내용 |
+|---|---|
+| `robot_model.tar.gz` | 논문 방식 학습기로 배운 정책, 인코더, 설정. 바로 실행할 수 있음. 앞으로 걷기만 |
+| `robot_ppo.tar.gz` | PPO 정책으로 같은 구성. 옆과 뒤로도 걸음 |
+| `model_based_26000.pt`, `ppo_22000.pt`, `encoder.pt` | 두 정책과 인코더의 학습 파일. 아래 4~6번에 씀 |
+
+저장소 폴더에서 다음과 같이 걷게 해 볼 수 있습니다.
+
+```bash
+mkdir -p outputs && curl -L https://github.com/jkw0701/sole2/releases/download/v0.1/robot_model.tar.gz | tar xz -C outputs
+.venv/bin/python scripts/sim2sim.py outputs/robot_model --kinds stairs_up,stones,gaps --levels 5 --film walk.mp4
+```
+
+`.pt` 파일은 믿을 수 있는 곳에서 받은 것만 여세요. PyTorch 학습 파일은 모두 코드를 실행할 수 있습니다.
+
 ## 학습과 평가
 
 | 단계 | 명령 | 걸린 시간(RTX 5080) |
