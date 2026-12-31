@@ -257,7 +257,7 @@ def prepare(folder: str, truth: bool, isaac: bool, film: bool) -> None:
 def job(task) -> dict:
     (kind, level, seed, speed, friction, size, only, circle, wait, push, stop, way, drive,
      moves) = task  # fmt: skip
-    draw = [seed, level, [k.name for k in terrain.KINDS].index(kind)]
+    draw = [seed, level, terrain.NAMES.index(kind)]
     rng, flaws = np.random.default_rng(draw), Flaws(size, only, np.random.default_rng([*draw, 1]))
     tiles = terrain.load([kind], [level], (seed,))
     grid, centre = HeightGrid.from_tiles(tiles, "cpu"), tiles.centres[0, 0]

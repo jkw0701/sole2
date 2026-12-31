@@ -9,10 +9,11 @@ C = T.N // 2
 
 def test_kind_sets_match_the_paper():
     assert len(T.ALL) == 34 and len(T.TRAIN) == 21
+    assert T.NAMES[:34] == T.ALL and not set(T.ALL) & {k.name for k in T.EXTRA}
     assert len(T.HELD_OUT) == 13 and len(T.CRITICAL) == 12
 
 
-@pytest.mark.parametrize("name", T.ALL)
+@pytest.mark.parametrize("name", T.NAMES)
 def test_tile_is_finite_repeatable_and_starts_level(name):
     for level in (1, 5, 12):
         h = T.make_tile(name, level, 3)
@@ -40,6 +41,7 @@ def _first_change(h, eps=1e-3):
         ("climb_up", 0.10, 0.65),
         ("climb_down", -0.88, -0.20),
         ("hurdles", 0.05, 0.30),
+        ("ledges", 0.10, 0.60),
         ("consecutive", 0.05, 0.35),
     ],
 )

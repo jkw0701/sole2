@@ -16,9 +16,13 @@ from rsl_rl.algorithms import PPO
 from tensordict import TensorDict
 
 from sole2.mirror import Mirror
+from sole2.policy import COARSE
 
 HOLD = 0.05
 """Loss per unit of the distance (KL divergence) from the policy that training started from."""
+OBSTACLE = 0.25
+"""Where the map shows ground higher than this above the stance (m), it does not count: the first
+policy may not know how to get up there, and staying close to it would keep the new one from learning."""
 HOLD_STANDING = 20.0
 """How many times as much it counts for robots that are told to stand. Standing breaks within a few
 hundred iterations once the actions have little noise (run ``walk18``: from 0 to 27% that walk off),
@@ -53,9 +57,11 @@ class MirroredBatch:
             self.batches += 1
         if self.first is None:
             return mean.new_zeros(())
-        command = batch.observations["reading"][:, :3]
-        known = (command[:, 1] == 0) & (command[:, 0] >= 0)
-        weight = known * torch.where((command == 0).all(-1), HOLD_STANDING, 1.0)
+        reading = batch.observations["reading"]
+        command, still = reading[:, :3], (reading[:, :3] == 0).all(-1)
+        low = reading[:, 4 : 4 + COARSE].amax(-1) < OBSTACLE
+        known = (command[:, 1] == 0) & (command[:, 0] >= 0) & (low | still)
+        weight = known * torch.where(still, HOLD_STANDING, 1.0)
         with torch.no_grad():
             before = self.first(batch.observations)
         gap = 0.5 * ((mean - before) / self.first.distribution.std_param).square().sum(-1)

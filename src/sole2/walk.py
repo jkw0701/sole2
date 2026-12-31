@@ -58,7 +58,7 @@ SYMMETRIC = ("flat", "rough", "slopes", "rubble", "stairs_up", "stairs_down",
 """Kinds on which an even gait is rewarded."""
 STEADY = ("flat", "rough", "slopes", "rubble")
 """Kinds where no obstacle asks for momentum, so that haste is a fault."""
-HIGH_STEPS = ("climb_up", "climb_down", "consecutive", "ame2_boxes")
+HIGH_STEPS = ("climb_up", "climb_down", "consecutive", "ame2_boxes", "ledges")
 """Kinds where stepping down half a metre is not a fall into a pit."""
 
 
@@ -93,6 +93,10 @@ class WalkCfg:
     ground. Before, only the walks with an operator's commands had any."""
     hardest_aside: int = 7
     """Highest level for them: nobody should send a robot backwards up half a metre."""
+    only_ahead: tuple[str, ...] = ("ledges",)
+    """Kinds that are practised in no other direction, but for their first level."""
+    focus: tuple[tuple[str, float], ...] = ()
+    """(kind, how many times the usual share of the practice it gets)."""
     pause_share: float = 0.2
     """Share of walks in which the robot is told to stand for a while."""
     stand_share: float = 0.04
@@ -160,7 +164,7 @@ class Walk:
         # Tiles.
         self.tile_centre = torch.tensor(tiles.centres.reshape(-1, 2), device=dev).float()
         kind = torch.tensor(tiles.kind.reshape(-1), device=dev)
-        order = {terrain.ALL.index(k): i for i, k in enumerate(cfg.names)}
+        order = {terrain.NAMES.index(k): i for i, k in enumerate(cfg.names)}
         self.tile_column = torch.tensor([order[k] for k in kind.tolist()], device=dev)
         self.tile_row = torch.arange(len(cfg.seeds) * len(cfg.levels), device=dev)
         self.tile_row = self.tile_row.repeat_interleave(len(cfg.names)) % len(cfg.levels)
@@ -171,8 +175,9 @@ class Walk:
         # Of recent walks in each direction, on each kind and level: successes, mean duration.
         self.success = torch.zeros(len(WAYS), len(cfg.names), len(cfg.levels), device=dev)
         self.seconds = torch.full_like(self.success, 2.0)
-        self.allowed = torch.ones(len(WAYS), 1, len(cfg.levels), dtype=torch.bool, device=dev)
+        self.allowed = torch.ones_like(self.success, dtype=torch.bool)
         self.allowed[1:] = torch.tensor(cfg.levels, device=dev) <= cfg.hardest_aside
+        self.allowed[1:, [k in cfg.only_ahead for k in cfg.names]] = False
         self.allowed[..., 0] = True
         self.sectors = torch.deg2rad(torch.tensor(SECTORS, device=dev, dtype=torch.float))
         self.tile = torch.arange(n, device=dev) % len(self.tile_centre)
@@ -391,6 +396,11 @@ class Walk:
         easy = sum(level <= 5 for level in self.cfg.levels)
         for name, success in zip(WAYS, self.success, strict=True):
             log[f"Walk/to_level_5_{name}"] = success[:, :easy].mean()
+        for name in terrain.EXTRA:
+            if name.name in self.cfg.names:
+                row = self.success[0, self.cfg.names.index(name.name)]
+                for i, level in enumerate(self.cfg.levels):
+                    log[f"Walk/{name.name}_{level}"] = row[i]
         log["Walk/threshold"] = torch.tensor(self.scheduled(self.cfg.threshold))
         log["Walk/threshold_aside"] = torch.tensor(self.scheduled(self.cfg.threshold_aside))
         # Speed (m/s) of robots that were told to stand more than a second ago.
@@ -419,6 +429,8 @@ class Walk:
         """
         n, open_ = len(roam), self._open()
         need = torch.where(open_, 0.2 + 1 - self.success, 0.0)
+        for name, times in self.cfg.focus:
+            need[:, self.cfg.names.index(name)] *= times
         time = need / need.sum((1, 2), keepdim=True) * self._shares()[:, None, None]
         weight = time / self.seconds.clamp(min=0.5)
         cell = torch.multinomial(weight.view(-1), n, replacement=True)
@@ -561,12 +573,16 @@ class Walk:
     def load_state_dict(self, state: dict) -> None:
         self.query.load_state_dict(state["query"])
         self.query_opt.load_state_dict(state["query_opt"])
-        if tuple(state["names"]) == tuple(self.cfg.names):
+        # Kinds that the earlier training did not have start from their first level.
+        old_names, names = tuple(state["names"]), tuple(self.cfg.names)
+        if set(old_names) <= set(names):
+            place = [names.index(k) for k in old_names]
             for k in set(RECORD) & set(state):
                 # Before iteration 14,200 there was one table, for walking ahead.
                 old = state[k] if state[k].dim() == 3 else state[k][None]
                 levels = min(old.shape[2], len(self.cfg.levels))
-                getattr(self, k)[: len(old), :, :levels] = old[..., :levels].to(self.success.device)
+                table = getattr(self, k)
+                table[: len(old), place, :levels] = old[..., :levels].to(table.device)
 
     # --- For the critic -------------------------------------------------------------------------
 

@@ -243,6 +243,15 @@ def climb_up(d: float, rng: Rng) -> np.ndarray:
     return np.where(_box_ring(rng, 2.5, 45 * d, inward=False), _lerp(0.10, 0.65, d), 0.0)
 
 
+def ledges(d: float, rng: Rng) -> np.ndarray:
+    """One step up onto higher ground, for training only: not a kind of the benchmark.
+
+    Unlike in ``climb_up`` it is 1.3 to 2.7 m away, so that the run-up differs, and lower:
+    0.10 to 0.60 m, up to 0.70 m at the levels beyond the hardest."""
+    ground = _box_ring(rng, rng.uniform(1.3, 2.7), 45 * min(d, 1.0), inward=False)
+    return np.where(ground, _lerp(0.10, 0.60, d), 0.0)
+
+
 def climb_down(d: float, rng: Rng) -> np.ndarray:
     return np.where(_box_ring(rng, 1.6, 45 * d, inward=True), -_lerp(0.20, 0.88, d), 0.0)
 
@@ -615,8 +624,13 @@ KINDS: tuple[Kind, ...] = (
     Kind("patchwork", "pallets", patchwork),
     Kind("mixed", "pallets", mixed),
 )
-BY_NAME = {k.name: k for k in KINDS}
+EXTRA = (Kind("ledges", "climbs", ledges),)
+"""Kinds for training that are not part of the paper's benchmark."""
+BY_NAME = {k.name: k for k in KINDS + EXTRA}
 ALL = tuple(k.name for k in KINDS)
+"""The benchmark."""
+NAMES = tuple(BY_NAME)
+"""``ALL``, then ``EXTRA``: a kind's place here is its number."""
 TRAIN = tuple(k.name for k in KINDS if not k.held_out)
 HELD_OUT = tuple(k.name for k in KINDS if k.held_out)
 CRITICAL = tuple(k.name for k in KINDS if k.critical)
@@ -630,7 +644,7 @@ def make_tile(name: str, level: int, seed: int) -> np.ndarray:
     """Tile of ``name`` at ``level`` (1 to 12); the same arguments give the same tile."""
     if not 1 <= level <= HARDEST:
         raise ValueError(f"level must be 1 to {HARDEST}, got {level}")
-    rng = np.random.default_rng([seed, ALL.index(name), level])
+    rng = np.random.default_rng([seed, NAMES.index(name), level])
     difficulty = (level - 1 + rng.random()) / LEVELS
     h = BY_NAME[name].make(difficulty, rng)
     return (h - h[N // 2, N // 2]).astype(np.float32)
@@ -646,7 +660,7 @@ class TileSet:
 
     heights: np.ndarray
     kind: np.ndarray
-    """Index into ``ALL`` per (row, column)."""
+    """Index into ``NAMES`` per (row, column)."""
     level: np.ndarray
     seed: np.ndarray
     x0: float
@@ -676,7 +690,7 @@ def _assemble(tiles: np.ndarray, jobs: list[tuple[str, int, int]], columns: int)
     heights = tiles.reshape(*shape, N, N).swapaxes(1, 2)
     return TileSet(
         heights=np.ascontiguousarray(heights.reshape(shape[0] * N, shape[1] * N)),
-        kind=np.array([ALL.index(j[0]) for j in jobs]).reshape(shape),
+        kind=np.array([NAMES.index(j[0]) for j in jobs]).reshape(shape),
         level=np.array([j[1] for j in jobs]).reshape(shape),
         seed=np.array([j[2] for j in jobs]).reshape(shape),
         x0=-shape[0] * TILE / 2,

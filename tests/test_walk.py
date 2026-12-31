@@ -174,7 +174,7 @@ def test_levels_open_in_turn_and_time_goes_where_walks_fail():
     success = torch.tensor([ahead, back])
     seconds = torch.full((2, 2, 5), 2.0)
     seconds[0, 0, :2], seconds[1] = torch.tensor([8.0, 6.0]), 4.0
-    cfg = SimpleNamespace(names=("a", "b"), levels=range(5), seeds=(0, 1))
+    cfg = SimpleNamespace(names=("a", "b"), levels=range(5), seeds=(0, 1), focus=())
     allowed = torch.tensor([[[True] * 5], [[True] * 3 + [False] * 2]])
     w = SimpleNamespace(success=success, seconds=seconds, cfg=cfg, allowed=allowed)
     w._open, w._shares = lambda: Walk._open(w), lambda: torch.tensor([0.7, 0.3])
@@ -189,6 +189,25 @@ def test_levels_open_in_turn_and_time_goes_where_walks_fail():
     want = want / want.sum((1, 2), keepdim=True) * torch.tensor([0.7, 0.3])[:, None, None]
     assert torch.allclose(time / time.sum(), want, atol=0.01)
     assert tile.max() >= 10  # both seeds are used
+    cfg.focus = (("b", 5.0),)
+    way, tile = Walk._draw(w, nobody)
+    spent = seconds[way, tile % 2, tile // 2 % 5]
+    want[:, 1] *= 5
+    want = want / want.sum((1, 2), keepdim=True) * torch.tensor([0.7, 0.3])[:, None, None]
+    share = float((spent * (tile % 2 == 1)).sum() / spent.sum())
+    assert share == pytest.approx(float(want[:, 1].sum()), abs=0.01)
+
+
+def test_training_goes_on_with_a_kind_that_is_new():
+    """The others keep their open levels, wherever they stand in the list; the new one has none."""
+    net = SimpleNamespace(load_state_dict=lambda _: None)
+    w = SimpleNamespace(cfg=SimpleNamespace(names=("a", "new", "b"), levels=range(3)),
+                        query=net, query_opt=net, success=torch.zeros(5, 3, 3),
+                        seconds=torch.full((5, 3, 3), 2.0))  # fmt: skip
+    old = {"success": torch.rand(5, 2, 3), "seconds": torch.rand(5, 2, 3) + 3}
+    Walk.load_state_dict(w, {"names": ("a", "b"), "query": {}, "query_opt": {}, **old})
+    for k, new in (("success", 0.0), ("seconds", 2.0)):
+        assert (getattr(w, k)[:, [0, 2]] == old[k]).all() and (getattr(w, k)[:, 1] == new).all()
 
 
 def test_a_jump_off_a_ledge_is_no_fall_until_the_landing_fails():
