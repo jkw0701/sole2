@@ -56,6 +56,8 @@ mkdir -p outputs && curl -L https://github.com/jkw0701/sole2/releases/download/v
 |  | 마지막 정책들의 평균: `python scripts/average.py P.pt outputs/runs/NAME/model_*.pt`(원하는 것만 적기) | 5초 |
 |  | 옆과 뒤로 걷기: `python scripts/train.py NAME --resume P.pt --hold P.pt --iterations 20500` | 약 2시간 40분 |
 |  | 그 정책의 미세 조정: 위 명령에 `--encoder E.pt --envs 2048 --iterations 22500`을 더하고, 다시 평균 | 약 2시간 |
+|  | 더 높은 턱: 먼저 전문 정책 `python scripts/train.py CLIMBER --only-ledges --resume P.pt --iterations 25000` | 약 1시간 5분 |
+|  | 그다음 하나로 합치기: `python scripts/train.py NAME --ledges CLIMBER.pt --hold P.pt --resume P.pt --iterations 24500` | 약 1시간 10분 |
 | 3·4를 논문의 방식으로 | `python scripts/train_model.py NAME --encoder E.pt --iterations 26000`(앞으로 걷기만) | 약 6시간 20분 |
 | 5. 평가: 34종 지형, 3264회 보행 | `python scripts/benchmark.py P.pt --encoder E.pt` | 3분 |
 |  | 서 있으라면 서 있는가, 로봇 1024대: `python scripts/stand.py P.pt --encoder E.pt`(`--walk 3`: 걷다가 멈추기, `--bare`: 제어기의 자리 지키기 없이) | 1분 |
@@ -237,6 +239,29 @@ mkdir -p outputs && curl -L https://github.com/jkw0701/sole2/releases/download/v
 - 걸음이 짧고 잦습니다(0.7 m/s에서 초당 3.6걸음, PPO는 1.7걸음). 넓은 도랑에서 뒤지는 것(78%, PPO는 100%)도 아마 이 때문입니다. 높은 턱
   올라가기도 뒤집니다(49%, PPO는 67%).
 - `check_flat.py`도 꼭 돌리세요. 앞서 학습한 정책은 두 발로 뛰면서도 92.2 / 69.0점을 받았습니다.
+
+### 높은 턱을 오르는 정책
+
+이 문서의 다른 결과는 모두 이 학습을 하지 않은 정책의 것입니다. 먼저 10~60 cm(마지막 단계는 70 cm) 턱만 배운 전문 정책을 만들고,
+그다음 PPO 정책이 턱에서는 전문 정책을, 나머지에서는 자기 자신을 따라 배우게 했습니다(`--only-ledges`, `--ledges`). 한 번 학습해 한 번씩
+시험한 결과입니다. 모든 지형을 한꺼번에 가르치면 거의 배우지 못해서 두 단계로 나눴습니다.
+
+| 시험 | PPO | 높은 턱 학습 후 |
+|---|---|---|
+| 50 / 60 / 70 cm 턱 오르기, 로봇의 코드, MuJoCo, `--flaws 1` | 24번 중 7 / 0 / 0 | **24 / 24 / 16** |
+| `climb_up`·`climb_down`을 뺀 32종, 같은 시험 | **1116**/1152 | 1101/1152 |
+| 34종 전체, Isaac Sim, `--flaws 1` | **388**/408 | 383/408 |
+| 벤치마크, 똑같은 로봇: 전체 / HARD / 학습에 쓴 지형 | 95.6 / 74.0 / **98.1** | 95.5 / 75.0 / 97.1 |
+| 벤치마크, 서로 다른 로봇: 같은 항목 | 94.9 / 72.7 / **97.6** | 95.3 / 75.3 / 96.7 |
+| `random_stones`, 난이도 7~10(396번) | **66%** | 58% |
+| 옆으로 걷기, 모든 지형과 난이도 | **70.2%** | 62.9% |
+| 뒤로 걷기, 모든 지형과 난이도 | 63.8% | 65.9% |
+| 3초 걷다가 서기: 50 cm 넘게 움직임 | 2.9% | 2.0% |
+
+- **이 정책의 벤치마크 점수는 논문과 비교하면 안 됩니다.** `climb_up`은 논문이 학습에서 뺀 지형인데, 새로 배운 턱이 이와 비슷합니다.
+- 대신 불규칙한 징검다리와 옆으로 걷기가 나빠졌습니다. `--hold`는 앞으로 걷기와 서 있기만 그대로 지킵니다.
+- 내려가는 턱은 나아지지 않았습니다. 78~85 cm(난이도 9~10)는 여전히 거의 실패합니다.
+- 실제 인코더로 2500회 더 학습하면 오히려 나빠졌고(`random_stones` 41%), PPO 정책과 가중치를 섞어도 나빠졌습니다. 둘 다 쓰지 않습니다.
 
 ### 알려진 약점
 
