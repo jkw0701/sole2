@@ -309,8 +309,29 @@ class off_pose:
         return 1 - torch.exp(-(error / self.tolerance).square().mean(-1))
 
 
+def _climbs(env: WalkEnv) -> torch.Tensor:
+    return env.walk.climbs[env.walk.tile_column[env.walk.tile]]
+
+
 def fall(env: WalkEnv) -> torch.Tensor:
-    return env.walk.fell.float()
+    """Cheaper where the robot is to try steps that it cannot climb yet."""
+    return env.walk.fell * torch.where(_climbs(env), 0.25, 1.0)
+
+
+def climb(env: WalkEnv) -> torch.Tensor:
+    """Speed (m/s) at which the pelvis rises beyond its highest point of this walk so far.
+
+    Every centimetre is paid for once, so an attempt that fails half way still earns something
+    and bobbing up and down earns nothing (the ratchet of APEX, arXiv 2602.11143).
+    """
+    return env.walk.rise / env.step_dt * _climbs(env)
+
+
+def stalling(env: WalkEnv) -> torch.Tensor:
+    """Told to go on, but not getting on: takes away what a robot earns by not falling."""
+    w = env.walk
+    going = (w.mean_vel * w.command[:, :2]).sum(-1) > 0.1 * w.command[:, :2].norm(dim=-1)
+    return _climbs(env) * (w.command[:, 0] > 0.1) * ~going
 
 
 def foot_slip(env: WalkEnv) -> torch.Tensor:
@@ -439,6 +460,8 @@ def make_env_cfg(num_envs: int = 4096, walk: WalkCfg | None = None) -> WalkEnvCf
             ),
             "off_pose": Reward(func=off_pose, weight=-1.0, params={"tolerance": POSE_TOLERANCE}),
             "fall": Reward(func=fall, weight=-200.0),
+            "climb": Reward(func=climb, weight=10.0),
+            "stalling": Reward(func=stalling, weight=-0.5),
             "vertical_velocity": Reward(func=vertical_velocity, weight=-0.2),
             "rocking": Reward(func=rocking, weight=-0.02),
             "action_rate": Reward(func=base.action_rate_l2, weight=-0.05),

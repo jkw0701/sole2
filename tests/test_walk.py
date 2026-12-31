@@ -10,7 +10,16 @@ from sole2.maps import to_world
 from sole2.policy import COARSE, PROPRIO, READING
 from sole2.sensors import RAYS, Poses
 from sole2.sticks import fastest
-from sole2.task import WalkEnv, fast_joints, make_env_cfg, progress, wrong_speed
+from sole2.task import (
+    WalkEnv,
+    climb,
+    fall,
+    fast_joints,
+    make_env_cfg,
+    progress,
+    stalling,
+    wrong_speed,
+)
 from sole2.walk import ROLLOUT, SECTORS, STANDING, Walk, WalkCfg
 
 N = 32
@@ -222,7 +231,10 @@ def test_a_jump_off_a_ledge_is_no_fall_until_the_landing_fails():
     x, z, feet, footholds, high, fallen = zip(*cases, strict=True)
     w = Walk.__new__(Walk)
     w.env = SimpleNamespace(common_step_counter=0)
-    w.cfg = SimpleNamespace(fixed=True, threshold=((0, 0.0),), threshold_aside=((0, 0.0),))
+    never = ((0, 0.0),)
+    w.cfg = SimpleNamespace(
+        fixed=True, threshold=never, threshold_aside=never, threshold_climb=never
+    )
     w.grid = SimpleNamespace(sample=lambda xy: torch.where(xy[..., 0] < 1, 0.0, -0.8))
     pelvis = torch.stack([torch.tensor(x), torch.zeros(n), torch.tensor(z)], -1)
     level = torch.tensor([0.0, 0.0, -1.0]).expand(n, 3)
@@ -236,11 +248,53 @@ def test_a_jump_off_a_ledge_is_no_fall_until_the_landing_fails():
     w.logit, w.heading, w.start = torch.zeros(n, 2), torch.zeros(n), torch.zeros(n, 2)
     w.way, w.kind_of_way = torch.zeros(n), torch.zeros(n, dtype=torch.long)
     w.walked, w.frontier = torch.zeros(n, dtype=torch.bool), torch.zeros(n)
+    w.top, w.climbs = torch.zeros(n), torch.zeros(2, dtype=torch.bool)
     w.tile, w.tile_column = torch.tensor(high).long(), torch.arange(2)
     w.ordinary = torch.zeros(2, dtype=torch.bool)
     w.high_steps, w.tile_centre = torch.tensor([False, True]), torch.zeros(2, 2)
     w._judge_walk()
     assert w.fell.tolist() == list(fallen)
+    # A pelvis 10 cm above the ground beneath it, both feet far below: a fall but for who climbs.
+    pelvis[:] = torch.tensor([0.5, 0.0, 0.10])
+    w.stance_z[:] = -0.5
+    w._judge_walk()
+    assert w.fell.all()
+    w.climbs[:] = True
+    w._judge_walk()
+    assert not w.fell.any()
+
+
+def test_a_climb_is_paid_for_once_and_failing_costs_less():
+    column = torch.tensor([0, 1])
+    w = SimpleNamespace(
+        climbs=torch.tensor([False, True]), tile_column=column, tile=column,
+        rise=torch.tensor([0.02, 0.02]), fell=torch.tensor([True, True]),
+        mean_vel=torch.zeros(2, 2), command=torch.tensor([[0.7, 0.0, 0.0]] * 2),
+    )  # fmt: skip
+    env = SimpleNamespace(walk=w, step_dt=0.02)
+    assert climb(env).tolist() == pytest.approx([0, 1]) and fall(env).tolist() == [1.0, 0.25]
+    assert stalling(env).tolist() == [0, 1]
+    w.mean_vel[:, 0] = 0.2
+    assert stalling(env).tolist() == [0, 0]
+    w.mean_vel[:, 0], w.command = 0.0, torch.zeros(2, 3)
+    assert stalling(env).tolist() == [0, 0]  # told to stand
+
+
+@torch.inference_mode()
+def test_only_a_new_highest_point_counts_as_a_rise(env):
+    env.reset()
+    w, robot = env.walk, env.scene["robot"]
+    pose, top = robot.data.root_link_pose_w.clone(), w.top.clone()
+    risen = []
+    for up in (0.05, 0.03, 0.05, 0.15):
+        pose[:, 2] = top + up
+        robot.write_root_link_pose_to_sim(pose)
+        env.sim.forward()
+        w._judge_walk()
+        risen.append(float(w.rise.mean()))
+    env.reset()
+    assert risen == pytest.approx([0.05, 0.0, 0.0, 0.10], abs=1e-4)
+    assert (w.rise == 0).all() and (w.top < top + 0.1).all()
 
 
 @torch.inference_mode()

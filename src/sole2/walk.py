@@ -60,6 +60,10 @@ STEADY = ("flat", "rough", "slopes", "rubble")
 """Kinds where no obstacle asks for momentum, so that haste is a fault."""
 HIGH_STEPS = ("climb_up", "climb_down", "consecutive", "ame2_boxes", "ledges")
 """Kinds where stepping down half a metre is not a fall into a pit."""
+CLIMBS = ("ledges",)
+"""Kinds of training on which getting up is paid for, and trying is not punished as elsewhere. With the
+rewards of the other kinds the policy learned to stop in front of steps above 0.45 m (run ``ledge1``):
+the critic looks 2 s ahead, where a fall costs more than a rare success brings."""
 
 
 def proprio_frame(spin, gravity, bend, speed, action) -> torch.Tensor:
@@ -123,6 +127,8 @@ class WalkCfg:
     limit from the start kept them on levels 1 and 2, where hardly any robot fell any more. On
     stairs robots that go backwards tread on the edges, mostly without falling: with any limit
     there they learned to stay away from the steps."""
+    threshold_climb: tuple[tuple[int, float], ...] = ((22000, 0.2), (24000, 0.2), (27000, 0.5))
+    """The same on ``CLIMBS``: at first most who get a foot up set it on the edge."""
     pushes: tuple[tuple[int, float], ...] = ((500, 0.0), (3000, 1.0))
     """Strength of the pushes over training, as a share of their full size."""
     symmetry: tuple[tuple[int, float], ...] = ((1500, 0.0), (3000, 1.0))
@@ -168,9 +174,9 @@ class Walk:
         self.tile_column = torch.tensor([order[k] for k in kind.tolist()], device=dev)
         self.tile_row = torch.arange(len(cfg.seeds) * len(cfg.levels), device=dev)
         self.tile_row = self.tile_row.repeat_interleave(len(cfg.names)) % len(cfg.levels)
-        self.ordinary, self.symmetric, self.high_steps, self.steady = (
+        self.ordinary, self.symmetric, self.high_steps, self.steady, self.climbs = (
             torch.tensor([k in group for k in cfg.names], device=dev)
-            for group in (ORDINARY, SYMMETRIC, HIGH_STEPS, STEADY)
+            for group in (ORDINARY, SYMMETRIC, HIGH_STEPS, STEADY, CLIMBS)
         )
         # Of recent walks in each direction, on each kind and level: successes, mean duration.
         self.success = torch.zeros(len(WAYS), len(cfg.names), len(cfg.levels), device=dev)
@@ -193,6 +199,7 @@ class Walk:
         self.clearance, self.lead, self.uneven = zeros(2), zeros(2), zeros()
         self.fell, self.bad_step, self.walked, self.left_tile = (zeros().bool() for _ in range(4))
         self.progress, self.frontier = zeros(), zeros()  # now, and the farthest so far
+        self.top, self.rise = zeros(), zeros()  # highest pelvis so far, and what this step added
 
         # Commands.
         self.command, self.heading, self.start = zeros(3), zeros(), zeros(2)
@@ -282,14 +289,16 @@ class Walk:
         data = self.robot.data
         pelvis = data.root_link_pos_w
         tilted = data.projected_gravity_b[:, 2] > -0.342  # 70 degrees
-        high = self.high_steps[self.tile_column[self.tile]]
+        high, climbs = (k[self.tile_column[self.tile]] for k in (self.high_steps, self.climbs))
         # Above the lower of the two last footholds, so that retracting the legs is no fall.
         # Who jumps off a ledge is far below them before landing: there the ground ahead counts.
         beneath = self.grid.sample(pelvis[:, :2])
         ahead = torch.minimum(beneath, self.grid.sample(self.sole[..., :2]).amin(1))
         base = self.stance_z.amin(1)
         base = torch.where(high, torch.minimum(base, ahead), base)
-        low = (pelvis[:, 2] - base < 0.3) | (pelvis[:, 2] - beneath < 0.12)
+        # Who climbs leans over the edge, with the pelvis close to it.
+        near = torch.where(climbs, 0.05, 0.12)
+        low = (pelvis[:, 2] - base < 0.3) | (pelvis[:, 2] - beneath < near)
         sunk = (self.on & (self.sole[..., 2] < self.ref - 0.5)).any(1) & ~high
         self.fell = tilted | low | sunk | ~torch.isfinite(pelvis).all(-1)
         rated = torch.sigmoid(self.logit) < self.threshold()[:, None]
@@ -298,6 +307,8 @@ class Walk:
         ahead = torch.stack([torch.cos(course), torch.sin(course)], -1)
         self.progress = ((pelvis[:, :2] - self.start) * ahead).sum(-1)
         self.frontier = torch.maximum(self.frontier, self.progress)
+        self.rise = (pelvis[:, 2] - self.top).clamp(min=0)
+        self.top = self.top + self.rise
         self.walked |= (self.progress > GOAL) & ~self.fell
         off = (pelvis[:, :2] - self.tile_centre[self.tile]).abs().amax(-1)
         self.left_tile = off > 3.75
@@ -310,8 +321,11 @@ class Walk:
         """Lowest rating of a touchdown with which each robot may walk on."""
         ahead = torch.full_like(self.way, self.scheduled(self.cfg.threshold))
         aside = self.scheduled(self.cfg.threshold_aside)
-        aside = torch.where(self.ordinary[self.tile_column[self.tile]], 0.0, aside)
-        return torch.where(self.kind_of_way > 0, aside, ahead)
+        column = self.tile_column[self.tile]
+        aside = torch.where(self.ordinary[column], 0.0, aside)
+        climb = self.scheduled(self.cfg.threshold_climb)
+        limit = torch.where(self.kind_of_way > 0, aside, ahead)
+        return torch.where(self.climbs[column], climb, limit)
 
     # --- Start of an episode ------------------------------------------------------------
 
@@ -346,6 +360,8 @@ class Walk:
         self.ref[ids] = ground[:, None]
         self.air[ids], self.rest[ids], self.lead[ids] = 0, 0, 0.0
         self.walked[ids], self.frontier[ids] = False, 0.0
+        # Standing tall or swaying is no climb: that starts 3 cm above the usual height.
+        self.top[ids], self.rise[ids] = ground + STANDING + 0.03, 0.0
 
         self.mean_vel[ids] = 0.0
         self.heading[ids] = yaw if self.cfg.fixed else wrap_to_pi(yaw + u(-0.3, 0.3))
