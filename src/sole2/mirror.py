@@ -71,6 +71,7 @@ class Mirror:
                 one, one,
             ),
         }  # fmt: skip
+        blocks["expert"] = _join(one, blocks["reading"])  # Walk.expert_reading
         self.blocks = {k: (i.to(device), s.to(device)) for k, (i, s) in blocks.items()}
 
     def __call__(self, name: str, x: torch.Tensor) -> torch.Tensor:

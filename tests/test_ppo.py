@@ -7,7 +7,6 @@ import pytest
 import torch
 from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
 
-from sole2.policy import COARSE
 from sole2.ppo import HOLD_STANDING
 from sole2.task import WalkEnv, make_env_cfg, make_runner_cfg
 from sole2.walk import ROLLOUT, WalkCfg
@@ -39,7 +38,6 @@ def test_only_the_walk_ahead_is_held_by_the_first_policy(runner):
     size = obs.batch_size[0]
     ways = [[0.7, 0.0, 0.1], [0.0, 0.0, 0.0], [0.0, 0.4, 0.0], [-0.5, 0.0, 0.0]]
     obs["reading"][:, :3] = torch.tensor(ways, device="cuda").repeat(size // 4, 1)
-    obs["reading"][:, 4 : 4 + COARSE] = 0.0
     alg.hold()
     first = alg.symmetry.first
     try:
@@ -58,11 +56,20 @@ def test_only_the_walk_ahead_is_held_by_the_first_policy(runner):
         loss.backward()
         assert float((mean.grad.abs().sum(-1) > 0).float().mean()) == pytest.approx(0.5)
         assert all(p.grad is None or not p.requires_grad for p in first.parameters())
-        # In front of a high step only those that stand are held.
-        batch.observations["reading"][:, 4] = 0.5
-        mean.grad = None
-        alg.symmetry.compute_loss(moved, batch, size).backward()
-        held = mean.grad.abs().sum(-1).view(-1, 4) > 0
-        assert held[:, 1].all() and not held[:, [0, 2, 3]].any()
+        # On a high step the specialist is followed, here one that asks for other actions. It reads
+        # the map elsewhere. Those that stand there stay with the first policy.
+        alg.follow()
+        alg.symmetry.expert.mlp[-1].bias += 1.0
+        climbs = torch.ones(2 * size, 1, device="cuda")
+        batch.observations["expert"] = torch.cat([climbs, batch.observations["reading"]], -1)
+        led = first(batch.observations) + torch.tensor(
+            [[1.0], [0.0], [0.0], [0.0]], device="cuda"
+        ).repeat(size // 2, 1)
+        followed = SimpleNamespace(output_mean=led)
+        assert float(alg.symmetry.compute_loss(followed, batch, size)) < 1e-6
+        batch.observations["expert"][:, 0] = 0.0
+        wanted = 0.5 * float((1 / std).square().sum()) / 2
+        loss = float(alg.symmetry.compute_loss(followed, batch, size))
+        assert loss == pytest.approx(wanted, rel=1e-3)
     finally:
-        alg.symmetry.first = None
+        alg.symmetry.first = alg.symmetry.expert = None

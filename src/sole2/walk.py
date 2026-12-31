@@ -21,7 +21,7 @@ from sole2.heightgrid import HeightGrid
 from sole2.labels import LabelModel, TerrainLabel
 from sole2.maps import ImitatedMap, MapReader, to_frame, to_world
 from sole2.perception import EncodedMap
-from sole2.policy import FRAME, HISTORY, LOOKUPS, Landings, Reader
+from sole2.policy import FRAME, HISTORY, LOOKUPS, Landings, QueryHead, Reader
 from sole2.sticks import AHEAD, BACK, SIDE, fastest
 
 STANDING = 0.76
@@ -116,6 +116,8 @@ class WalkCfg:
     like a hump under the robot."""
     encoder: str | None = None
     """Encoder checkpoint: maps from simulated sensors instead of imitated ones."""
+    expert: str | None = None
+    """Checkpoint of a specialist for ``CLIMBS``: what it would read of the map is observed, too."""
     slowest_map: int = 4
     """Control steps, at most, from the end of a sweep until its map is ready. The paper's
     robot needs 46 ms and trains with up to 3 steps; without a GPU for the encoder it takes
@@ -231,6 +233,11 @@ class Walk:
             self.landings = Landings(min(cfg.landing_robots, n), 25, dev, size)
         self.proprio, self.reading = zeros(HISTORY * FRAME), None
         self.lookups = zeros(LOOKUPS, 2)
+        self.expert_query, self.expert_reading = None, None
+        if cfg.expert:
+            self.expert_query = QueryHead().to(dev).requires_grad_(False)
+            state = torch.load(cfg.expert, map_location=dev, weights_only=False)["walk"]["query"]
+            self.expert_query.load_state_dict(state)
         self.mirror = None
 
         self.fresh = torch.ones(n, dtype=torch.bool, device=dev)
@@ -547,10 +554,15 @@ class Walk:
         self.lookups = lookups.detach()
         if self.landings is not None and self.env.common_step_counter % 4 == 0:
             self.landings.record(x, maps.pose)
-        hold = maps.hold(reader.feet(self.lookups)) if maps.from_heights else None
-        self.reading = reader.collect(
-            self.command, age, maps.values, self.lookups, coarse, hold
-        ).detach()
+
+        def collect(lookups: torch.Tensor) -> torch.Tensor:
+            hold = maps.hold(reader.feet(lookups)) if maps.from_heights else None
+            return reader.collect(self.command, age, maps.values, lookups, coarse, hold).detach()
+
+        self.reading = collect(self.lookups)
+        if self.expert_query is not None:
+            climbs = self.climbs[self.tile_column[self.tile]].float()[:, None]
+            self.expert_reading = torch.cat([climbs, collect(self.expert_query(x))], -1)
 
     # --- Query head --------------------------------------------------------------------------
 
@@ -581,6 +593,11 @@ class Walk:
         x, landed, known = data
         with torch.no_grad():
             return (self.query(x) - landed).norm(dim=-1)[:, :2][known[:, :2]].median()
+
+    def forget(self) -> None:
+        """Start the curriculum anew."""
+        self.success = torch.zeros_like(self.success)
+        self.seconds = torch.full_like(self.success, 2.0)
 
     def state_dict(self) -> dict:
         return {"query": self.query.state_dict(), "query_opt": self.query_opt.state_dict(),

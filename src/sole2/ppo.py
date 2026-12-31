@@ -5,6 +5,8 @@ update sees every sample as it was and with left and right exchanged (Mittal et 
 
 Training that goes on with other directions can be held by the policy it started from: wherever
 that one is good, which is ahead, turning and standing, the new policy pays for its distance.
+On high steps it can follow another policy, a specialist: training on all kinds at once does not
+learn to climb them, but it can take that over from one that was trained on nothing else.
 """
 
 from __future__ import annotations
@@ -16,17 +18,15 @@ from rsl_rl.algorithms import PPO
 from tensordict import TensorDict
 
 from sole2.mirror import Mirror
-from sole2.policy import COARSE
 
 HOLD = 0.05
 """Loss per unit of the distance (KL divergence) from the policy that training started from."""
-OBSTACLE = 0.25
-"""Where the map shows ground higher than this above the stance (m), it does not count: the first
-policy may not know how to get up there, and staying close to it would keep the new one from learning."""
 HOLD_STANDING = 20.0
 """How many times as much it counts for robots that are told to stand. Standing breaks within a few
 hundred iterations once the actions have little noise (run ``walk18``: from 0 to 27% that walk off),
 and neither the terrain benchmark nor the rewards show it."""
+FOLLOW = 10.0
+"""How many times as much the distance from the specialist counts on high steps."""
 
 
 class MirroredBatch:
@@ -38,7 +38,7 @@ class MirroredBatch:
     use_mirror_loss, mirror_loss_coeff = True, HOLD
 
     def __init__(self, mirror: Mirror):
-        self.mirror, self.first = mirror, None
+        self.mirror, self.first, self.expert = mirror, None, None
         self.uneven, self.batches = 0.0, 0
 
     def augment_batch(self, batch, size: int) -> None:
@@ -50,20 +50,27 @@ class MirroredBatch:
             setattr(batch, name, getattr(batch, name).repeat(2, 1))
 
     def compute_loss(self, actor, batch, size: int) -> torch.Tensor:
-        """Distance from the first policy where the robot stands, turns or walks ahead."""
+        """Distance from the first policy where the robot stands, turns or walks ahead, and from
+        the specialist where it is to climb."""
         mean = actor.output_mean
         with torch.no_grad():  # how much the actions and their mirrored twins differ
             self.uneven += (mean[size:] - self.mirror("action", mean[:size])).square().mean()
             self.batches += 1
         if self.first is None:
             return mean.new_zeros(())
-        reading = batch.observations["reading"]
-        command, still = reading[:, :3], (reading[:, :3] == 0).all(-1)
-        low = reading[:, 4 : 4 + COARSE].amax(-1) < OBSTACLE
-        known = (command[:, 1] == 0) & (command[:, 0] >= 0) & (low | still)
+        seen = batch.observations
+        command = seen["reading"][:, :3]
+        still = (command == 0).all(-1)
+        known = (command[:, 1] == 0) & (command[:, 0] >= 0)
         weight = known * torch.where(still, HOLD_STANDING, 1.0)
         with torch.no_grad():
-            before = self.first(batch.observations)
+            before = self.first(seen)
+            if self.expert is not None:
+                climbs = (seen["expert"][:, 0] > 0) & known & ~still
+                own = TensorDict({"proprio": seen["proprio"], "reading": seen["expert"][:, 1:]},
+                                 batch_size=len(climbs))  # fmt: skip
+                before = torch.where(climbs[:, None], self.expert(own), before)
+                weight = torch.where(climbs, FOLLOW, weight)
         gap = 0.5 * ((mean - before) / self.first.distribution.std_param).square().sum(-1)
         return (gap * weight).sum() / known.sum().clamp(min=1)
 
@@ -94,12 +101,20 @@ class SolePPO(PPO):
 
     def hold(self) -> None:
         """Keep the present policy as the one that training must not leave behind."""
+        self.symmetry.first = self._frozen()
+
+    def follow(self) -> None:
+        """Keep the present policy as the specialist for high steps."""
+        self.symmetry.expert = self._frozen()
+        self.walk.forget()  # which levels it has mastered: the new policy has not
+
+    def _frozen(self):
         actor = self._raw_actor
         with torch.no_grad():  # the last batch's actions cannot be copied, nor are they needed
             actor.distribution.update(
                 torch.zeros(1, len(actor.distribution.std_param)).to(self.device)
             )
-        self.symmetry.first = deepcopy(actor).eval().requires_grad_(False)
+        return deepcopy(actor).eval().requires_grad_(False)
 
     def save(self) -> dict:
         return {**super().save(), "walk": self.walk.state_dict()}

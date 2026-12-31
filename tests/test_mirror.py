@@ -75,7 +75,8 @@ def _be_twins(env, turn):
 def test_mirroring_twice_changes_nothing_and_sizes_fit(twins):
     w = twins.walk
     obs = twins.observation_manager.compute()
-    sizes = {k: v.shape[1] for k, v in obs.items()} | {"query": QUERY, "action": 29, "lookups": 8}
+    sizes = {k: v.shape[1] for k, v in obs.items()}
+    sizes |= {"query": QUERY, "action": 29, "lookups": 8, "expert": 1 + READING}
     assert sizes["proprio"] == PROPRIO and sizes["reading"] == READING
     assert set(sizes) == set(w.mirror.blocks)
     for name, size in sizes.items():

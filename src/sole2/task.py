@@ -145,6 +145,11 @@ def map_reading(env: WalkEnv) -> torch.Tensor:
     return env.walk.reading
 
 
+def expert_reading(env: WalkEnv) -> torch.Tensor:
+    env.walk.observe()
+    return env.walk.expert_reading
+
+
 def privileged(env: WalkEnv) -> torch.Tensor:
     env.walk.observe()
     return torch.cat([env.walk.privileged(), _physics(env)], -1)
@@ -392,8 +397,9 @@ def _no_ground_collision(spec: mujoco.MjSpec) -> None:
 def make_env_cfg(num_envs: int = 4096, walk: WalkCfg | None = None) -> WalkEnvCfg:
     robot = robot_cfg()
     terms = lambda f: ObservationGroupCfg(terms={f.__name__: ObservationTermCfg(func=f)})  # noqa: E731
+    walk = walk or WalkCfg()
     return WalkEnvCfg(
-        walk=walk or WalkCfg(),
+        walk=walk,
         decimation=4,
         episode_length_s=20.0,
         scene=SceneCfg(
@@ -438,6 +444,7 @@ def make_env_cfg(num_envs: int = 4096, walk: WalkCfg | None = None) -> WalkEnvCf
             "proprio": terms(proprioception),
             "reading": terms(map_reading),
             "critic": terms(privileged),
+            **({"expert": terms(expert_reading)} if walk.expert else {}),
         },
         terminations={
             "fell": Done(func=fell),
