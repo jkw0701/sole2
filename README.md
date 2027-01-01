@@ -63,7 +63,7 @@ Load `.pt` files only from sources you trust: like all PyTorch checkpoints they 
 |  | Walking sideways and backwards: `python scripts/train.py NAME --resume P.pt --hold P.pt --iterations 20500` | 2 h 40 min |
 |  | Fine-tuning of that policy: add `--encoder E.pt --envs 2048 --iterations 22500`, then average again | 2 h |
 |  | Higher steps up, first a specialist: `python scripts/train.py CLIMBER --only-ledges --resume P.pt --iterations 25000` | 1 h 5 min |
-|  | Then one policy for everything: `python scripts/train.py NAME --ledges CLIMBER.pt --hold P.pt --resume P.pt --iterations 24500` | 1 h 10 min |
+|  | Then one policy for everything: `python scripts/train.py NAME --ledges CLIMBER.pt --hold P.pt --resume P.pt --iterations 27000`, then average | 2 h 25 min |
 | 3 and 4, the paper's way | `python scripts/train_model.py NAME --encoder E.pt --iterations 26000` (walking ahead only) | 6 h 20 min |
 | 5. Benchmark: 34 kinds of terrain, 3264 walks | `python scripts/benchmark.py P.pt --encoder E.pt` | 3 min |
 |  | Does it stand when told to? 1024 robots: `python scripts/stand.py P.pt --encoder E.pt` (`--walk 3`: stop after walking, `--bare`: without the controller's position hold) | 1 min |
@@ -248,27 +248,31 @@ With the robot's own code (`sim2sim.py`), both policies on the same ground with 
 ### A policy for higher steps
 
 All other results here belong to the policy without this training. A specialist first learned only single steps of 10 to 60 cm
-(70 cm at the end), then the PPO policy learned to follow it there and itself everywhere else (`--only-ledges`, `--ledges`).
-One training, one run of each test. The two-stage way was needed: trained on all kinds at once, the policy hardly learned it.
+(70 cm on the last level). Then one policy learned to do as the specialist does on such steps and as the PPO policy does
+everywhere else (`--only-ledges`, `--ledges`), with the same encoder. One training, one run of each test. Trained on all kinds
+at once, the policy hardly learned to climb.
 
 | Test | PPO | With higher steps |
 |---|---|---|
-| Step up of 50 / 60 / 70 cm, own code in MuJoCo, `--flaws 1` | 7 / 0 / 0 of 24 | **24 / 24 / 16 of 24** |
-| The 32 kinds without `climb_up` and `climb_down`, the same test | **1116**/1152 | 1101/1152 |
-| All kinds in Isaac Sim, `--flaws 1` | **388**/408 | 383/408 |
-| Benchmark, identical robots, all 34 / HARD / training kinds | 95.6 / 74.0 / **98.1** | 95.5 / 75.0 / 97.1 |
-| Benchmark, robots that differ, the same | 94.9 / 72.7 / **97.6** | 95.3 / 75.3 / 96.7 |
-| `random_stones`, levels 7 to 10 (396 walks) | **66%** | 58% |
-| Sideways, all kinds and levels | **70.2%** | 62.9% |
-| Back, all kinds and levels | 63.8% | 65.9% |
-| Standing after 3 s of walking: moved more than 50 cm | 2.9% | 2.0% |
+| Step up of 50 / 60 / 70 cm, own code in MuJoCo, `--flaws 1` | 7 / 0 / 0 of 24 | **24 / 24 / 8 of 24** |
+| The 32 kinds without `climb_up` and `climb_down`, the same test | 1116/1152 | 1106/1152 |
+| All kinds in Isaac Sim, `--flaws 1` | 388/408 | 380/408 |
+| Benchmark, identical robots, all 34 / HARD / training kinds | 95.6 / 74.0 / 98.1 | 96.1 / 79.2 / 97.9 |
+| Benchmark, robots that differ, the same | 94.9 / 72.7 / 97.6 | 95.5 / 74.7 / 97.0 |
+| `random_stones`, levels 7 to 10 (396 walks) | 66% | 66% |
+| Ahead / sideways / back, all kinds and levels | 93.9 / 70.2 / 63.8% | 93.8 / 69.5 / 62.2% |
+| Standing from the start: moved more than 50 cm | 0.3% | 0.4% |
+| Standing after 3 s of walking: moved more than 50 cm / fell | 2.9 / 2.1% | 4.0 / 2.8% |
 
 - **Do not compare its benchmark scores with the paper's:** `climb_up` is one of the kinds that the paper keeps out of the
   training, and the new steps are much like it.
-- It pays with irregular stones and with walking sideways. `--hold` keeps only walking ahead and standing as they were.
+- Apart from the steps it is about as good as the PPO policy. Most differences are within chance, but in both simulators with the
+  robot's own code they point the same way: about 1 to 2 points less, mostly on irregular stones.
 - Steps down did not get better: 78 to 85 cm (levels 9 and 10) still almost always fail.
-- Fine-tuning it with the real encoder for 2500 iterations made it worse (`random_stones` 41%), and so did mixing its weights
-  with those of the PPO policy. Neither is used.
+- The specialist's weight (`FOLLOW_CLIMBING`) was 10 up to iteration 24,500 and 40 from there to 27,000. The present settings
+  use 40 from the start, which has not been tried.
+- What did not work: holding on to the PPO policy only ahead and standing (sideways 62.9%, `random_stones` 58%), fine-tuning that
+  policy with the real encoder (`random_stones` 41%), and mixing its weights with those of the PPO policy.
 
 ### Known weaknesses
 
