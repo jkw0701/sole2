@@ -30,6 +30,9 @@ FOLLOW = 10.0
 """How many times as much the distance counts when a specialist leads on high steps and the first
 policy everywhere else. Held only ahead, and only once as much, the new policy lost what it could on
 irregular stones and sideways (run ``ledge3``)."""
+FOLLOW_CLIMBING = 40.0
+"""The same for the specialist. With 10 the new policy still hesitated in front of steps of 0.6 m: it
+climbed 62% of them, the specialist 80% (run ``ledge5``)."""
 
 
 class MirroredBatch:
@@ -74,6 +77,7 @@ class MirroredBatch:
                 own = TensorDict({"proprio": seen["proprio"], "reading": seen["expert"][:, 1:]},
                                  batch_size=len(climbs))  # fmt: skip
                 before = torch.where(climbs[:, None], self.expert(own), before)
+                weight = torch.where(climbs, FOLLOW_CLIMBING, weight)
         gap = 0.5 * ((mean - before) / self.first.distribution.std_param).square().sum(-1)
         return (gap * weight).sum() / held.sum().clamp(min=1)
 
