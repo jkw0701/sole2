@@ -8,7 +8,7 @@ true terrain with imitated errors; with one, simulated sensors feed it on every 
 ``--hold`` the policy stays close to that of the checkpoint wherever the robot walks ahead.
 ``--only-ledges`` turns a finished policy into a specialist for
 single steps of up to 0.7 m, ``--ledges`` goes on with it on all kinds and teaches it to climb
-as that specialist does.
+as that specialist does, while ``--hold`` then counts for all directions.
 """
 
 import argparse

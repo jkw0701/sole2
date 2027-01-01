@@ -6,7 +6,8 @@ update sees every sample as it was and with left and right exchanged (Mittal et 
 Training that goes on with other directions can be held by the policy it started from: wherever
 that one is good, which is ahead, turning and standing, the new policy pays for its distance.
 On high steps it can follow another policy, a specialist: training on all kinds at once does not
-learn to climb them, but it can take that over from one that was trained on nothing else.
+learn to climb them, but it can take that over from one that was trained on nothing else. Then the
+first policy leads in all directions, since nothing but the climbing is to change.
 """
 
 from __future__ import annotations
@@ -26,7 +27,9 @@ HOLD_STANDING = 20.0
 hundred iterations once the actions have little noise (run ``walk18``: from 0 to 27% that walk off),
 and neither the terrain benchmark nor the rewards show it."""
 FOLLOW = 10.0
-"""How many times as much the distance from the specialist counts on high steps."""
+"""How many times as much the distance counts when a specialist leads on high steps and the first
+policy everywhere else. Held only ahead, and only once as much, the new policy lost what it could on
+irregular stones and sideways (run ``ledge3``)."""
 
 
 class MirroredBatch:
@@ -50,8 +53,8 @@ class MirroredBatch:
             setattr(batch, name, getattr(batch, name).repeat(2, 1))
 
     def compute_loss(self, actor, batch, size: int) -> torch.Tensor:
-        """Distance from the first policy where the robot stands, turns or walks ahead, and from
-        the specialist where it is to climb."""
+        """Distance from the first policy where the robot stands, turns or walks ahead. With a
+        specialist: from that one where the robot is to climb, from the first one everywhere else."""
         mean = actor.output_mean
         with torch.no_grad():  # how much the actions and their mirrored twins differ
             self.uneven += (mean[size:] - self.mirror("action", mean[:size])).square().mean()
@@ -62,7 +65,8 @@ class MirroredBatch:
         command = seen["reading"][:, :3]
         still = (command == 0).all(-1)
         known = (command[:, 1] == 0) & (command[:, 0] >= 0)
-        weight = known * torch.where(still, HOLD_STANDING, 1.0)
+        held = known if self.expert is None else torch.ones_like(known)
+        weight = held * torch.where(still, HOLD_STANDING, 1.0 if self.expert is None else FOLLOW)
         with torch.no_grad():
             before = self.first(seen)
             if self.expert is not None:
@@ -70,9 +74,8 @@ class MirroredBatch:
                 own = TensorDict({"proprio": seen["proprio"], "reading": seen["expert"][:, 1:]},
                                  batch_size=len(climbs))  # fmt: skip
                 before = torch.where(climbs[:, None], self.expert(own), before)
-                weight = torch.where(climbs, FOLLOW, weight)
         gap = 0.5 * ((mean - before) / self.first.distribution.std_param).square().sum(-1)
-        return (gap * weight).sum() / known.sum().clamp(min=1)
+        return (gap * weight).sum() / held.sum().clamp(min=1)
 
     def report(self) -> float:
         """Mean difference between mirrored actions since the last report."""
