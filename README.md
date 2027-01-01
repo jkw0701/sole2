@@ -8,6 +8,9 @@ Walking is trained with [mjlab](https://github.com/mujocolab/mjlab) 1.6.2 (MuJoC
 
 > **All results below are from simulation. The policy has not walked on a real robot yet.**
 
+> **Branch `ledges`:** everything of `model-based`, and training for steps up of 50 to 60 cm, on which the PPO policy of the
+> release mostly fails. See [A policy for higher steps](#a-policy-for-higher-steps).
+
 한국어: [README.ko.md](README.ko.md)
 
 The idea: *before* any policy is trained, a single simulated foot is dropped onto the terrain millions of
@@ -41,6 +44,8 @@ walked in simulation, never on a real robot.**
 | `robot_model.tar.gz` | Policy of the model-based trainer (the paper's way), encoder and settings, ready to run; walks ahead only |
 | `robot_ppo.tar.gz` | The same for the PPO policy, which also walks sideways and backwards |
 | `model_based_26000.pt`, `ppo_22000.pt`, `encoder.pt` | Checkpoints of both policies and of the encoder, for steps 4 to 6 below |
+
+The policy for higher steps is not in the release. Its training starts from `ppo_22000.pt`.
 
 To let one walk, from the folder of the repository:
 
@@ -247,10 +252,26 @@ With the robot's own code (`sim2sim.py`), both policies on the same ground with 
 
 ### A policy for higher steps
 
-All other results here belong to the policy without this training. A specialist first learned only single steps of 10 to 60 cm
-(70 cm on the last level). Then one policy learned to do as the specialist does on such steps and as the PPO policy does
-everywhere else (`--only-ledges`, `--ledges`), with the same encoder. One training, one run of each test. Trained on all kinds
-at once, the policy hardly learned to climb.
+All other results here belong to the policy without this training. The PPO policy stops in front of high steps or fails on them,
+and trained on all kinds at once it hardly learned to climb them. So the training has two stages:
+
+1. **A specialist** (`--only-ledges`, iterations 22,000 to 25,000) goes on from the PPO policy with nothing but flat ground and
+   `ledges`: a single step up of 10 to 60 cm (70 cm on the last level), 1.3 to 2.7 m ahead. On this kind each centimetre that the
+   pelvis rises beyond its highest point so far is paid for, a fall costs a quarter, and standing still when told to walk costs a little.
+2. **One policy for everything** (`--ledges`, iterations 22,000 to 27,000) starts again from the PPO policy, on all training kinds
+   and `ledges`. Besides the rewards, its loss counts how far its actions are from those of a frozen teacher:
+
+| Where | Teacher | Weight (times 0.05) |
+|---|---|---|
+| Walking ahead on `ledges` | the specialist | 40 (`FOLLOW_CLIMBING`) |
+| Walking in any direction elsewhere | the PPO policy | 10 (`FOLLOW`) |
+| Standing | the PPO policy | 20 (`HOLD_STANDING`) |
+
+The result is a single network of the same size. The teachers are needed only for training; on the robot nothing switches between
+policies, and the policy is not told which kind of ground it is on. The encoder is the same as before. It climbs with the legs; using the hands
+was not trained.
+
+One training, one run of each test:
 
 | Test | PPO | With higher steps |
 |---|---|---|
