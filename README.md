@@ -9,7 +9,7 @@ Walking is trained with [mjlab](https://github.com/mujocolab/mjlab) 1.6.2 (MuJoC
 > **All results below are from simulation. The policy has not walked on a real robot yet.**
 
 > **Branch `ledges`:** everything of `model-based`, and training for steps up of 50 to 60 cm, on which the PPO policy of the
-> release mostly fails. See [A policy for higher steps](#a-policy-for-higher-steps).
+> release v0.1 mostly fails. See [A policy for higher steps](#a-policy-for-higher-steps).
 
 한국어: [README.ko.md](README.ko.md)
 
@@ -45,13 +45,27 @@ walked in simulation, never on a real robot.**
 | `robot_ppo.tar.gz` | The same for the PPO policy, which also walks sideways and backwards |
 | `model_based_26000.pt`, `ppo_22000.pt`, `encoder.pt` | Checkpoints of both policies and of the encoder, for steps 4 to 6 below |
 
-The policy for higher steps is not in the release. Its training starts from `ppo_22000.pt`.
+The policy for higher steps is in the [release v0.2](https://github.com/jkw0701/sole2/releases/tag/v0.2), and has only walked in simulation too:
+
+| File | Content |
+|---|---|
+| `robot_high_steps.tar.gz` | The policy with the same encoder and settings, ready to run; walks in all directions |
+| `high_steps_27000.pt` | Its checkpoint; the encoder's is `encoder.pt` of v0.1 |
+
+Its training starts from `ppo_22000.pt` of v0.1. The specialist is not published.
 
 To let one walk, from the folder of the repository:
 
 ```bash
 mkdir -p outputs && curl -L https://github.com/jkw0701/sole2/releases/download/v0.1/robot_model.tar.gz | tar xz -C outputs
 .venv/bin/python scripts/sim2sim.py outputs/robot_model --kinds stairs_up,stones,gaps --levels 5 --film walk.mp4
+```
+
+And up a high step:
+
+```bash
+mkdir -p outputs && curl -L https://github.com/jkw0701/sole2/releases/download/v0.2/robot_high_steps.tar.gz | tar xz -C outputs
+.venv/bin/python scripts/sim2sim.py outputs/robot_high_steps --kinds ledges --levels 9 --film climb.mp4
 ```
 
 Load `.pt` files only from sources you trust: like all PyTorch checkpoints they can run code.

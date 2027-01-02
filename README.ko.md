@@ -2,7 +2,7 @@
 
 English: [README.md](README.md)
 
-> **`ledges` 브랜치:** `model-based`의 모든 내용에 50~60 cm 턱을 오르는 학습을 더했습니다. 릴리스에 있는 PPO 정책은 이런 턱에서
+> **`ledges` 브랜치:** `model-based`의 모든 내용에 50~60 cm 턱을 오르는 학습을 더했습니다. 릴리스 v0.1의 PPO 정책은 이런 턱에서
 > 대부분 실패합니다. [높은 턱을 오르는 정책](#높은-턱을-오르는-정책)을 보세요.
 
 SOLE 논문([arXiv 2612.01397](https://arxiv.org/pdf/2612.01397),
@@ -39,13 +39,27 @@ GPU 메모리 16 GB(RTX 5080)에 맞춰져 있습니다.
 | `robot_ppo.tar.gz` | PPO 정책으로 같은 구성. 옆과 뒤로도 걸음 |
 | `model_based_26000.pt`, `ppo_22000.pt`, `encoder.pt` | 두 정책과 인코더의 학습 파일. 아래 4~6번에 씀 |
 
-높은 턱을 오르는 정책은 릴리스에 없습니다. 그 학습은 `ppo_22000.pt`에서 시작합니다.
+높은 턱을 오르는 정책은 [릴리스 v0.2](https://github.com/jkw0701/sole2/releases/tag/v0.2)에 있습니다. 이것도 시뮬레이션에서만 걸어 보았습니다.
+
+| 파일 | 내용 |
+|---|---|
+| `robot_high_steps.tar.gz` | 정책, 같은 인코더, 설정. 바로 실행할 수 있음. 모든 방향으로 걸음 |
+| `high_steps_27000.pt` | 그 정책의 학습 파일. 인코더는 v0.1의 `encoder.pt` |
+
+학습은 v0.1의 `ppo_22000.pt`에서 시작합니다. 전문 정책은 공개하지 않았습니다.
 
 저장소 폴더에서 다음과 같이 걷게 해 볼 수 있습니다.
 
 ```bash
 mkdir -p outputs && curl -L https://github.com/jkw0701/sole2/releases/download/v0.1/robot_model.tar.gz | tar xz -C outputs
 .venv/bin/python scripts/sim2sim.py outputs/robot_model --kinds stairs_up,stones,gaps --levels 5 --film walk.mp4
+```
+
+높은 턱은 다음과 같이 오르게 해 볼 수 있습니다.
+
+```bash
+mkdir -p outputs && curl -L https://github.com/jkw0701/sole2/releases/download/v0.2/robot_high_steps.tar.gz | tar xz -C outputs
+.venv/bin/python scripts/sim2sim.py outputs/robot_high_steps --kinds ledges --levels 9 --film climb.mp4
 ```
 
 `.pt` 파일은 믿을 수 있는 곳에서 받은 것만 여세요. PyTorch 학습 파일은 모두 코드를 실행할 수 있습니다.
