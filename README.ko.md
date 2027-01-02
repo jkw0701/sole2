@@ -4,6 +4,10 @@ English: [README.md](README.md)
 
 > **`ledges` 브랜치:** `model-based`의 모든 내용에 50~60 cm 턱을 오르는 학습을 더했습니다. 릴리스 v0.1의 PPO 정책은 이런 턱에서
 > 대부분 실패합니다. [높은 턱을 오르는 정책](#높은-턱을-오르는-정책)을 보세요.
+>
+> **`stones` 브랜치:** `ledges`의 모든 내용에 발판이 드문 지형을 더 잘 걷게 하려는 시도를 더했습니다. 전문 정책은 나아졌지만 하나로 합친
+> 정책은 충분히 나아지지 않아, **가장 좋은 정책은 여전히 릴리스 v0.2의 정책입니다.**
+> [발판이 드문 지형](#발판이-드문-지형-전문-정책은-나아졌지만-합치지-못함)과 [현재 상태](#현재-상태)를 보세요.
 
 SOLE 논문([arXiv 2612.01397](https://arxiv.org/pdf/2612.01397),
 [프로젝트 페이지](https://genrobo.github.io/SOLE/))의 방법으로 Unitree G1(29자유도, MID-360,
@@ -77,6 +81,8 @@ mkdir -p outputs && curl -L https://github.com/jkw0701/sole2/releases/download/v
 |  | 그 정책의 미세 조정: 위 명령에 `--encoder E.pt --envs 2048 --iterations 22500`을 더하고, 다시 평균 | 약 2시간 |
 |  | 더 높은 턱: 먼저 전문 정책 `python scripts/train.py CLIMBER --only-ledges --resume P.pt --iterations 25000` | 약 1시간 5분 |
 |  | 그다음 하나로 합치기: `python scripts/train.py NAME --ledges CLIMBER.pt --hold P.pt --resume P.pt --iterations 27000`, 그다음 평균 | 약 2시간 25분 |
+|  | 발판이 드문 지형: 먼저 전문 정책 `python scripts/train.py STEPPER --only-stones --resume P.pt --iterations 30000`(`P.pt`는 높은 턱을 오르는 정책), 그다음 평균 | 약 1시간 5분 |
+|  | 그다음 하나로 합치기: `python scripts/train.py NAME --stones STEPPER.pt --hold P.pt --resume P.pt --iterations 31000`, 그다음 평균(충분히 낫지 않아 채택하지 않음) | 약 1시간 55분 |
 | 3·4를 논문의 방식으로 | `python scripts/train_model.py NAME --encoder E.pt --iterations 26000`(앞으로 걷기만) | 약 6시간 20분 |
 | 5. 평가: 34종 지형, 3264회 보행 | `python scripts/benchmark.py P.pt --encoder E.pt` | 3분 |
 |  | 서 있으라면 서 있는가, 로봇 1024대: `python scripts/stand.py P.pt --encoder E.pt`(`--walk 3`: 걷다가 멈추기, `--bare`: 제어기의 자리 지키기 없이) | 1분 |

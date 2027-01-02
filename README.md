@@ -10,6 +10,10 @@ Walking is trained with [mjlab](https://github.com/mujocolab/mjlab) 1.6.2 (MuJoC
 
 > **Branch `ledges`:** everything of `model-based`, and training for steps up of 50 to 60 cm, on which the PPO policy of the
 > release v0.1 mostly fails. See [A policy for higher steps](#a-policy-for-higher-steps).
+>
+> **Branch `stones`:** everything of `ledges`, and an attempt to get better on sparse footholds. A specialist did, but one policy for
+> everything did not get enough of it, so **the best policy is still the one of the release v0.2**. See
+> [Sparse footholds](#sparse-footholds-a-specialist-but-no-better-policy) and [Where this stands](#where-this-stands).
 
 한국어: [README.ko.md](README.ko.md)
 
@@ -83,6 +87,8 @@ Load `.pt` files only from sources you trust: like all PyTorch checkpoints they 
 |  | Fine-tuning of that policy: add `--encoder E.pt --envs 2048 --iterations 22500`, then average again | 2 h |
 |  | Higher steps up, first a specialist: `python scripts/train.py CLIMBER --only-ledges --resume P.pt --iterations 25000` | 1 h 5 min |
 |  | Then one policy for everything: `python scripts/train.py NAME --ledges CLIMBER.pt --hold P.pt --resume P.pt --iterations 27000`, then average | 2 h 25 min |
+|  | Sparse footholds, a specialist: `python scripts/train.py STEPPER --only-stones --resume P.pt --iterations 30000` (`P.pt`: the policy for higher steps), then average | 1 h 5 min |
+|  | Then one policy for everything: `python scripts/train.py NAME --stones STEPPER.pt --hold P.pt --resume P.pt --iterations 31000`, then average (not better enough to be adopted) | 1 h 55 min |
 | 3 and 4, the paper's way | `python scripts/train_model.py NAME --encoder E.pt --iterations 26000` (walking ahead only) | 6 h 20 min |
 | 5. Benchmark: 34 kinds of terrain, 3264 walks | `python scripts/benchmark.py P.pt --encoder E.pt` | 3 min |
 |  | Does it stand when told to? 1024 robots: `python scripts/stand.py P.pt --encoder E.pt` (`--walk 3`: stop after walking, `--bare`: without the controller's position hold) | 1 min |
