@@ -5,9 +5,9 @@ update sees every sample as it was and with left and right exchanged (Mittal et 
 
 Training that goes on with other directions can be held by the policy it started from: wherever
 that one is good, which is ahead, turning and standing, the new policy pays for its distance.
-On high steps it can follow another policy, a specialist: training on all kinds at once does not
-learn to climb them, but it can take that over from one that was trained on nothing else. Then the
-first policy leads in all directions, since nothing but the climbing is to change.
+On some kinds of ground it can follow another policy, a specialist: training on all kinds at once
+does not learn to climb high steps, but it can take that over from one that was trained on nothing
+else. Then the first policy leads in all directions, since nothing but that skill is to change.
 """
 
 from __future__ import annotations
@@ -27,10 +27,10 @@ HOLD_STANDING = 20.0
 hundred iterations once the actions have little noise (run ``walk18``: from 0 to 27% that walk off),
 and neither the terrain benchmark nor the rewards show it."""
 FOLLOW = 10.0
-"""How many times as much the distance counts when a specialist leads on high steps and the first
+"""How many times as much the distance counts when a specialist leads on its kinds and the first
 policy everywhere else. Held only ahead, and only once as much, the new policy lost what it could on
 irregular stones and sideways (run ``ledge3``)."""
-FOLLOW_CLIMBING = 40.0
+FOLLOW_EXPERT = 40.0
 """The same for the specialist. With 10 the new policy still hesitated in front of steps of 0.6 m: it
 climbed 62% of them, the specialist 80% (run ``ledge5``)."""
 
@@ -57,7 +57,7 @@ class MirroredBatch:
 
     def compute_loss(self, actor, batch, size: int) -> torch.Tensor:
         """Distance from the first policy where the robot stands, turns or walks ahead. With a
-        specialist: from that one where the robot is to climb, from the first one everywhere else."""
+        specialist: from that one on its kinds of ground when walking ahead, from the first one everywhere else."""
         mean = actor.output_mean
         with torch.no_grad():  # how much the actions and their mirrored twins differ
             self.uneven += (mean[size:] - self.mirror("action", mean[:size])).square().mean()
@@ -73,11 +73,11 @@ class MirroredBatch:
         with torch.no_grad():
             before = self.first(seen)
             if self.expert is not None:
-                climbs = (seen["expert"][:, 0] > 0) & known & ~still
+                led = (seen["expert"][:, 0] > 0) & known & ~still
                 own = TensorDict({"proprio": seen["proprio"], "reading": seen["expert"][:, 1:]},
-                                 batch_size=len(climbs))  # fmt: skip
-                before = torch.where(climbs[:, None], self.expert(own), before)
-                weight = torch.where(climbs, FOLLOW_CLIMBING, weight)
+                                 batch_size=len(led))  # fmt: skip
+                before = torch.where(led[:, None], self.expert(own), before)
+                weight = torch.where(led, FOLLOW_EXPERT, weight)
         gap = 0.5 * ((mean - before) / self.first.distribution.std_param).square().sum(-1)
         return (gap * weight).sum() / held.sum().clamp(min=1)
 
@@ -111,7 +111,7 @@ class SolePPO(PPO):
         self.symmetry.first = self._frozen()
 
     def follow(self) -> None:
-        """Keep the present policy as the specialist for high steps."""
+        """Keep the present policy as the specialist."""
         self.symmetry.expert = self._frozen()
         self.walk.forget()  # which levels it has mastered: the new policy has not
 

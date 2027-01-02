@@ -277,7 +277,7 @@ and trained on all kinds at once it hardly learned to climb them. So the trainin
 
 | Where | Teacher | Weight (times 0.05) |
 |---|---|---|
-| Walking ahead on `ledges` | the specialist | 40 (`FOLLOW_CLIMBING`) |
+| Walking ahead on `ledges` | the specialist | 40 (`FOLLOW_EXPERT`) |
 | Walking in any direction elsewhere | the PPO policy | 10 (`FOLLOW`) |
 | Standing | the PPO policy | 20 (`HOLD_STANDING`) |
 
@@ -304,7 +304,7 @@ One training, one run of each test:
 - Apart from the steps it is about as good as the PPO policy. Most differences are within chance, but in both simulators with the
   robot's own code they point the same way: about 1 to 2 points less, mostly on irregular stones.
 - Steps down did not get better: 78 to 85 cm (levels 9 and 10) still almost always fail.
-- The specialist's weight (`FOLLOW_CLIMBING`) was 10 up to iteration 24,500 and 40 from there to 27,000. The present settings
+- The specialist's weight (`FOLLOW_EXPERT`) was 10 up to iteration 24,500 and 40 from there to 27,000. The present settings
   use 40 from the start, which has not been tried.
 - What did not work: holding on to the PPO policy only ahead and standing (sideways 62.9%, `random_stones` 58%), fine-tuning that
   policy with the real encoder (`random_stones` 41%), and mixing its weights with those of the PPO policy.

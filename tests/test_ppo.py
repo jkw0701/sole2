@@ -7,7 +7,7 @@ import pytest
 import torch
 from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
 
-from sole2.ppo import FOLLOW, FOLLOW_CLIMBING, HOLD_STANDING
+from sole2.ppo import FOLLOW, FOLLOW_EXPERT, HOLD_STANDING
 from sole2.task import WalkEnv, make_env_cfg, make_runner_cfg
 from sole2.walk import ROLLOUT, WalkCfg
 
@@ -70,7 +70,7 @@ def test_only_the_walk_ahead_is_held_by_the_first_policy(runner):
         # Away from it, those that are to climb pay more than the others.
         moved = SimpleNamespace(output_mean=led + 1.0)
         unit = 0.5 * float((1 / std).square().sum())
-        wanted = unit * (FOLLOW_CLIMBING + HOLD_STANDING + 2 * FOLLOW) / 4
+        wanted = unit * (FOLLOW_EXPERT + HOLD_STANDING + 2 * FOLLOW) / 4
         loss = float(alg.symmetry.compute_loss(moved, batch, size))
         assert loss == pytest.approx(wanted, rel=1e-3)
         batch.observations["expert"][:, 0] = 0.0

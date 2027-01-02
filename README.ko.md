@@ -272,7 +272,7 @@ mkdir -p outputs && curl -L https://github.com/jkw0701/sole2/releases/download/v
 
 | 상황 | 선생 | 가중치(0.05에 곱함) |
 |---|---|---|
-| `ledges`에서 앞으로 걷기 | 전문 정책 | 40(`FOLLOW_CLIMBING`) |
+| `ledges`에서 앞으로 걷기 | 전문 정책 | 40(`FOLLOW_EXPERT`) |
 | 그 밖의 지형에서 모든 방향으로 걷기 | PPO 정책 | 10(`FOLLOW`) |
 | 서 있기 | PPO 정책 | 20(`HOLD_STANDING`) |
 
@@ -297,7 +297,7 @@ mkdir -p outputs && curl -L https://github.com/jkw0701/sole2/releases/download/v
 - 턱을 빼면 PPO 정책과 거의 같습니다. 차이는 대부분 우연으로 볼 수 있는 크기지만, 로봇의 코드로 시험한 두 시뮬레이터에서 모두
   1~2%p 낮았고 주로 불규칙한 징검다리에서 잃었습니다.
 - 내려가는 턱은 나아지지 않았습니다. 78~85 cm(난이도 9~10)는 여전히 거의 실패합니다.
-- 전문 정책을 따르는 힘(`FOLLOW_CLIMBING`)은 24,500회까지 10, 그 뒤 27,000회까지 40이었습니다. 지금 설정은 처음부터 40이며,
+- 전문 정책을 따르는 힘(`FOLLOW_EXPERT`)은 24,500회까지 10, 그 뒤 27,000회까지 40이었습니다. 지금 설정은 처음부터 40이며,
   이렇게 학습해 본 적은 없습니다.
 - 효과가 없었던 것: 앞으로 걷기와 서 있기에서만 PPO 정책을 따르기(옆걸음 62.9%, `random_stones` 58%), 그 정책을 실제 인코더로 더
   학습하기(`random_stones` 41%), PPO 정책과 가중치 섞기.

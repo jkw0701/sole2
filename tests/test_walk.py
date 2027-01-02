@@ -233,7 +233,7 @@ def test_a_jump_off_a_ledge_is_no_fall_until_the_landing_fails():
     w.env = SimpleNamespace(common_step_counter=0)
     never = ((0, 0.0),)
     w.cfg = SimpleNamespace(
-        fixed=True, precise=0.0, threshold=never, threshold_aside=never, threshold_climb=never
+        fixed=True, threshold=never, threshold_aside=never, threshold_climb=never
     )
     w.grid = SimpleNamespace(sample=lambda xy: torch.where(xy[..., 0] < 1, 0.0, -0.8))
     pelvis = torch.stack([torch.tensor(x), torch.zeros(n), torch.tensor(z)], -1)
@@ -470,20 +470,3 @@ def test_directions_are_drawn_as_asked_and_stay_within_the_sticks(env):
 def test_the_fastest_stick_in_each_direction():
     way = torch.deg2rad(torch.tensor([0.0, 90.0, 180.0, -90.0]))
     assert torch.allclose(fastest(way), torch.tensor([1.0, 0.4, 0.5, 0.4]), atol=1e-5)
-
-
-def test_a_bad_step_costs_more_the_farther_it_is_from_a_good_spot():
-    x, y = torch.meshgrid(torch.arange(-3, 4) * 0.05, torch.arange(-3, 4) * 0.05, indexing="ij")
-    w = SimpleNamespace(
-        miss=torch.ones(4),
-        sole=torch.zeros(4, 2, 3),
-        sole_yaw=torch.zeros(4, 2),
-        ref=torch.zeros(4, 2),
-        reader=SimpleNamespace(spots=torch.stack([x, y], -1).view(-1, 2)),
-        label=lambda where, ref: 100 * (where[..., 0] - 0.04),  # good from x = 4 cm on
-    )
-    w.sole[:, :, 0] = torch.tensor([[0.0, 1.0], [-0.05, 0.0], [-1.0, 1.0], [0.0, 0.0]])
-    bad = torch.tensor([[True, False], [True, True], [True, False], [False, False]])
-    Walk._judge_miss(w, bad)
-    # 5 cm off; 10 cm off with the worse foot; nothing good in reach; no bad step.
-    assert w.miss.tolist() == pytest.approx([1 / 3, 2 / 3, 1.0, 0.0], abs=1e-5)
