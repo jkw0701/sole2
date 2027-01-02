@@ -309,6 +309,54 @@ One training, one run of each test:
 - What did not work: holding on to the PPO policy only ahead and standing (sideways 62.9%, `random_stones` 58%), fine-tuning that
   policy with the real encoder (`random_stones` 41%), and mixing its weights with those of the PPO policy.
 
+### Sparse footholds: a specialist, but no better policy
+
+The same method was tried for what the climbing policy does worst. **No policy for everything came out of it, so the released one
+stays the best.** The code is on the branch `stones` (`--only-stones`, `--stones SPECIALIST`).
+
+*Why it falls.* Success of the climbing policy on levels 7, 9 and 10, by the map that it gets:
+
+| Kind | Encoder | Imitated errors | True terrain |
+|---|---|---|---|
+| `random_stones` | 61% | 58% | 70% |
+| `balance_beam` | 65% | 59% | 64% |
+| `beams` | 73% | 64% | 78% |
+| `ame2_stones` | 77% | 72% | 86% |
+
+Even a perfect map leaves most of the failures: the walking is at fault, not the encoder. On stones the feet often land
+beside a good spot that the map shows, at least 45% of these within 5 cm of it. On `balance_beam` about 85% of the failures are a loss of
+balance without any bad step.
+
+Walking slower makes it worse, also on a perfect map: from 0.7 to 0.3 m/s `random_stones` falls from 69 to 52% and `balance_beam`
+from 63 to 43%.
+
+*What training gave.* The specialist went on from the climbing policy on sparse footholds only (iterations 27,000 to 30,000), then the
+climbing policy took over its skill (27,000 to 31,000). Mean over three sets of new terrain, imitated errors:
+
+| Kind | Climbing policy | Specialist | Taken over |
+|---|---|---|---|
+| `random_stones` | 56% | **69%** | 63% |
+| `balance_beam` | 59% | **72%** | 60% |
+| `beams` | 69% | **75%** | 71% |
+| `ame2_stones` | 70% | **79%** | 75% |
+
+- The specialist is better on all four, but it was trained on nothing else and was not tested as a policy for all kinds.
+- The policy that took over gets half of the gain or less, although its actions are close to the specialist's (KL divergence 1.0, against
+  17 for the climbing policy). Probably a few centimetres decide here, and being close on average is not enough. It still climbs
+  and stands, but it was not adopted, so directions, MuJoCo and Isaac Sim were not tested.
+- A cost that grows with the distance from a good spot did not help, nor did averaging two specialists.
+
+### Where this stands
+
+Training with this method has ended (January 2027). Repeating it with other weights is not expected to solve what is left:
+
+- **Sparse footholds** need more exact foot placement and better balance than following a teacher passes on.
+- **High steps down** (78 to 85 cm) almost always fail, and training for them was not begun. There the aim should be stability, that is
+  soft landings and a quiet trunk, and the speed should be allowed to drop.
+- **Motors:** delay and gains vary in training, but the torque does not fall with the speed of the joint as in a real motor. Fast
+  climbing and landing may depend on it.
+- **Real robot:** not tried.
+
 ### Known weaknesses
 
 Of the PPO policy:
