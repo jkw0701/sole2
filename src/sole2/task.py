@@ -323,6 +323,11 @@ def fall(env: WalkEnv) -> torch.Tensor:
     return env.walk.fell * torch.where(_climbs(env), 0.25, 1.0)
 
 
+def missed(env: WalkEnv) -> torch.Tensor:
+    """How far a bad step was from a good spot: the closer, the cheaper."""
+    return env.walk.miss
+
+
 def climb(env: WalkEnv) -> torch.Tensor:
     """Speed (m/s) at which the pelvis rises beyond its highest point of this walk so far.
 
@@ -467,6 +472,7 @@ def make_env_cfg(num_envs: int = 4096, walk: WalkCfg | None = None) -> WalkEnvCf
             ),
             "off_pose": Reward(func=off_pose, weight=-1.0, params={"tolerance": POSE_TOLERANCE}),
             "fall": Reward(func=fall, weight=-200.0),
+            "missed": Reward(func=missed, weight=-200.0 * walk.precise),
             "climb": Reward(func=climb, weight=10.0),
             "stalling": Reward(func=stalling, weight=-0.5),
             "vertical_velocity": Reward(func=vertical_velocity, weight=-0.2),

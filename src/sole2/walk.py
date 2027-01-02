@@ -150,6 +150,9 @@ class WalkCfg:
     )  # fmt: skip
     """How far one training iteration may move the policy (KL divergence). Steps that shrink
     during the fine-tuning settle a policy that gains on one kind what it loses on another."""
+    precise: float = 0.0
+    """What a bad step costs by how far it missed the nearest good spot, as a share of a fall. Ratings
+    alone do not tell a foot that is 5 cm off from one that is far off: both are close to 0."""
     free_lookups: bool = False
     """Read the map as the paper does (``sole2.gaze``), for policies trained through a model."""
     landing_robots: int = 1024
@@ -200,6 +203,7 @@ class Walk:
         self.stance_z, self.ref, self.logit = zeros(2), zeros(2), zeros(2)
         self.clearance, self.lead, self.uneven = zeros(2), zeros(2), zeros()
         self.fell, self.bad_step, self.walked, self.left_tile = (zeros().bool() for _ in range(4))
+        self.miss = zeros()  # of a bad step just made: 0 on a good spot, 1 if none is within 15 cm
         self.progress, self.frontier = zeros(), zeros()  # now, and the farthest so far
         self.top, self.rise = zeros(), zeros()  # highest pelvis so far, and what this step added
 
@@ -310,6 +314,8 @@ class Walk:
         self.fell = tilted | low | sunk | ~torch.isfinite(pelvis).all(-1)
         rated = torch.sigmoid(self.logit) < self.threshold()[:, None]
         self.bad_step = (self.touchdown & rated).any(1) & (not self.cfg.fixed)
+        if self.cfg.precise:
+            self._judge_miss(self.touchdown & rated)
         course = self.heading + self.way
         ahead = torch.stack([torch.cos(course), torch.sin(course)], -1)
         self.progress = ((pelvis[:, :2] - self.start) * ahead).sum(-1)
@@ -319,6 +325,17 @@ class Walk:
         self.walked |= (self.progress > GOAL) & ~self.fell
         off = (pelvis[:, :2] - self.tile_centre[self.tile]).abs().amax(-1)
         self.left_tile = off > 3.75
+
+    def _judge_miss(self, bad: torch.Tensor) -> None:
+        """How far the bad steps (n, 2) are from the nearest spot that the label rates as good."""
+        self.miss[:] = 0.0
+        robot, foot = bad.nonzero(as_tuple=True)
+        spots = self.reader.spots
+        xy, yaw = self.sole[robot, foot, None, :2] + spots, self.sole_yaw[robot, foot, None, None]
+        where = torch.cat([xy, yaw.expand(-1, len(spots), 1)], -1)
+        good = self.label(where, self.ref[robot, foot, None].expand(-1, len(spots))) > 0
+        far = torch.where(good, spots.norm(dim=-1) / 0.15, 1.0).clamp(max=1).amin(-1)
+        self.miss.index_reduce_(0, robot, far, "amax")
 
     def scheduled(self, points: tuple[tuple[int, float], ...]) -> float:
         """Value of a schedule at the current training iteration."""
